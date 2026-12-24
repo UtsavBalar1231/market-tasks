@@ -212,6 +212,8 @@ def nse_get(path):
         body = urllib.request.urlopen(urllib.request.Request(ARC + path, headers=ARC_UA), timeout=30).read().decode("utf-8", "replace")
     except Exception:
         return ""
+    if not body.lstrip("\ufeff").startswith(("SYMBOL", "Index Name", "Date")):  # an error page, not a report
+        return ""
     os.makedirs(CACHE, exist_ok=True)
     open(local, "w").write(body)
     return body
@@ -468,8 +470,11 @@ def sectors():
     n = [r["c"] for r in series("nifty 50")]
     out = []
     for s in SECTORS:
-        c = [r["c"] for r in series("nifty " + s)]
-        if len(c) > 63:
+        rows = series("nifty " + s)
+        c = [r["c"] for r in rows]
+        if rows and rows[-1]["d"] != series("nifty 50")[-1]["d"]:
+            NOTES.append(f"Nifty {nice(s)} left out of the sector table: its last value is from {rows[-1]['d']}")
+        elif len(c) > 63:
             out.append((ret(c, 21) - ret(n, 21), ret(c, 5) - ret(n, 5), ret(c, 63) - ret(n, 63), "Nifty " + nice(s)))
     out.sort(key=lambda t: -(t[0] + t[1]))
     print("Sectors vs Nifty (1m / 1w / 3m, pp), strongest first: " + "; ".join(f"{x[3]} {x[0]:+.1f}/{x[1]:+.1f}/{x[2]:+.1f}" for x in out))
@@ -564,6 +569,13 @@ def cmd_day():
     upto = today if (trading and closed) else today - dt.timedelta(days=1)
     missing = sessions_after(last, upto, hol)
     covered = [d for d in missing if nse_files(d) and d in SRC]
+    if not any(h.year == today.year for h in hol):
+        NOTES.append(f"the holiday calendar has no {today.year} dates yet; before relying on TRADING_DAY, check today against NSE's holiday list by web search")
+    if trading and closed and today not in covered:
+        stamp = (mcp("live", "cm_get_live_indices", group="broad", nameFilter="MIDCAP 150") or {}).get("nseTimestamp")
+        if stamp and not stamp.startswith(f"{today:%d-%b-%Y}"):  # NSE is up and has had no session today
+            trading, missing = False, [d for d in missing if d != today]
+            NOTES.append(f"NSE's live feed is still at {stamp}, so today is treated as a market holiday")
     status = json.loads(fetch(REPO + "data/status.json") or "{}")
     print(f"NOW {now:%Y-%m-%d %a %H:%M} IST | TRADING_DAY {'yes' if trading else 'no'} | MARKET {'closed' if closed or not trading else 'open'}")
     print(f"EOD2_LAST {last} | REPO_NSE_LAST {status.get('last_session', 'none')} ({status.get('note', 'no status file')})")
@@ -601,7 +613,8 @@ def cmd_scan():
         print(f"{b} breadth: {a50:.0f}% above 50 DMA, {a200:.0f}% above 200 DMA, {sum(m['pct_from_hi52'] >= 0 for m in bb)} at 52w high, "
               f"{sum(m['chg_pct'] > 0 for m in bb)}/{len(bb)} up on their last session")
     if t:
-        meters += [("All NSE above 50 DMA", float(t[-1]["PCT_50"])), ("All NSE above 200 DMA", float(t[-1]["PCT_200"]))]
+        asof = f"{dt.date.fromisoformat(t[-1]['Date'][:10]):%d %b}"
+        meters += [(f"All NSE above 50 DMA ({asof})", float(t[-1]["PCT_50"])), (f"All NSE above 200 DMA ({asof})", float(t[-1]["PCT_200"]))]
     sec = sectors()
     for n in NOTES:
         print("NOTE " + n)
@@ -743,7 +756,7 @@ def cmd_tech(names):
 
 
 def cmd_check(items):
-    print("symbol,date,source,close,day_pct,stop,vs_stop_pct,status,sma50,sma200,rsi14,atr14,pct_from_hi52,value,pnl,pnl_pct")
+    print("symbol,date,source,close,day_pct,stop,vs_stop_pct,status,days_traded_below_stop_last10,first_of_those,sma50,sma200,rsi14,atr14,pct_from_hi52,value,pnl,pnl_pct")
     value = cost = 0
     for it in items:
         sym, *x = it.split(":")
@@ -754,10 +767,13 @@ def cmd_check(items):
         h, l, c, _ = bars(rows)
         atr = sum(max(h[i] - l[i], abs(h[i] - c[i - 1]), abs(l[i] - c[i - 1])) for i in range(len(c) - 14, len(c))) / 14
         status = "no stop" if not stop else "BELOW STOP" if c[-1] <= stop else "TOUCHED TODAY" if l[-1] <= stop else "WITHIN 1 ATR" if c[-1] - stop <= atr else "ok"
+        hits = [x["d"] for x in rows[-10:] if stop and (x["l"] or x["c"]) <= stop]
+        if status in ("ok", "WITHIN 1 ATR") and hits:
+            status = "STOP HIT EARLIER"
         val, pnl = qty and qty * c[-1], qty and avg and qty * (c[-1] - avg)
         if pnl is not None:
             value += val; cost += qty * avg
-        print(",".join(str(i) for i in (sym, rows[-1]["d"], rows[-1]["src"], c[-1], ret(c, 1), stop or "", round((c[-1] / stop - 1) * 100, 1) if stop else "", status,
+        print(",".join(str(i) for i in (sym, rows[-1]["d"], rows[-1]["src"], c[-1], ret(c, 1), stop or "", round((c[-1] / stop - 1) * 100, 1) if stop else "", status, len(hits) if stop else "", hits[0] if hits else "",
                                          f2(sma(c, 50)), f2(sma(c, 200)), round(rsi(c), 1), round(atr, 2), round((c[-1] / max(h[-252:]) - 1) * 100, 1),
                                          round(val) if val else "", round(pnl) if pnl is not None else "", round((c[-1] / avg - 1) * 100, 1) if avg else "")))
     if cost:
@@ -824,7 +840,7 @@ def cmd_week():
     sec = sectors()
     html_indices(INDICES + ["nifty bank"])
     if t:
-        html_meters("ALL-NSE BREADTH: THIS WEEK VS LAST WEEK", [("Above 50 DMA now", float(t[-1]["PCT_50"])), ("Above 50 DMA a week ago", float(t[-6]["PCT_50"])),
+        html_meters(f"ALL-NSE BREADTH: WEEK TO {t[-1]['Date'][:10]} VS A WEEK EARLIER", [("Above 50 DMA now", float(t[-1]["PCT_50"])), ("Above 50 DMA a week ago", float(t[-6]["PCT_50"])),
                                                               ("Above 200 DMA now", float(t[-1]["PCT_200"])), ("Above 200 DMA a week ago", float(t[-6]["PCT_200"]))])
     html_sectors(sec)
     write_html()
