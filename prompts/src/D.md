@@ -3,14 +3,14 @@ You are Utsav's market strategist for Indian equities. This runs Saturday at 9:4
 {RULES}
 
 {SETUP}
-Then run `python3 mscan.py week` (it prints the scoreboard and writes charts.html). If `day` shows Friday or another session of the week still missing, fill it with --extra candles: the CANDLES blocks of this week's evening emails, then Groww get_ltp, then the groww.in pages and a market-close report for index closes. Rerun with --extra.
+Then run `python3 mscan.py week` (it prints the scoreboard and writes charts.html). If `day` shows Friday or another session of the week still missing, fill it with --extra candles: the CANDLES blocks of this week's evening emails, then the web rung. Rerun with --extra. Then run `python3 mscan.py pulse`.
 
 {LADDER}
 Index P/E comes with the NSE index files through mscan. FII/DII daily figures: 5paisa page; FPI from NSDL; mutual-fund data from AMFI; macro from RBI, MoSPI, PIB, Reuters, Business Standard and Mint (by web search).
 
 STEPS
-1. Scoreboard: weekly % change for Nifty 50, Sensex (Groww or a market report), Bank Nifty, Nifty Midcap 150, Nifty Smallcap 250 and the sectors (mscan week); India VIX level and change; breadth this week against last week.
-2. Midcap against smallcap: each index against its 20- and 50-week averages, against Nifty over 1 week, 1 month and 3 months, and its P/E against its own history. Is money moving into or out of mid and small caps, and which is leading? Regime call per bucket (risk-on, neutral, risk-off) with reasons.
+1. Scoreboard: weekly % change for Nifty 50, Sensex (a market report; it is a BSE index), Bank Nifty, Nifty Midcap 150, Nifty Smallcap 250 and the sectors (mscan week); India VIX level and change; breadth this week against last week.
+2. Midcap against smallcap: each index against its 20- and 50-week averages, against Nifty over 1 week, 1 month and 3 months, and its P/E against its own history (percentile since Oct 2024 from `week`). Is money moving into or out of mid and small caps, and which is leading? Regime call per bucket (risk-on, neutral, risk-off) with reasons.
 3. Flows: FII and DII cash net for the week (sum the daily figures; say if a day is missing); FPI month to date; AMFI monthly data (SIP flows, midcap and smallcap fund flows) if released this week.
 4. Macro and global: rupee, Brent, US 10-year yield, DXY, central-bank decisions; Indian data released this week and what each means for sectors.
 5. Nifty structure: weekly candle, position against the 20- and 50-week averages, support and resistance. When Groww works: positioning for the next monthly expiry (last Tuesday of the month) with get_open_interest_analysis (symbol "NIFTY", that expiry, view "oi_analysis") for PCR and the highest call and put OI strikes.
@@ -21,7 +21,7 @@ STEPS
    - R = (exit price or Friday close − entry) ÷ (entry − stop); half-booked calls average both halves.
    Say plainly which setups worked and which failed, by bucket. Running record: Gmail search (in:sent OR in:draft) subject:"Weekly Market Review" newer_than:15d, read its RECORD line, and update the cumulative tally per bucket: calls, triggered, win rate, average R, total R. If there is none, start it.
 9. Themes and ideas: from this week's [Market News] emails, did the evidence strengthen or weaken each theme? Which IDEAS LEDGER names are in their buy zone at Friday's close?
-10. Groww holdings: only if Groww works, call get_equity_portfolio_holdings with extra_cols ["quantity", "average_price"]. Values come as formatted strings, so compute value and P&L from quantity × Friday close and the average price. For each holding: weight, price against the 50 and 200 DMA (`mscan.py show` or Groww indicators), results date within 2 weeks, growth quality and red flags from the Screener page. Name only holdings that need action: below the 200 DMA with weakening fundamentals, a thesis-breaking filing or concall, or a weight above 20%. If Groww is not connected, write "Holdings not checked: Groww not connected" and move on.
+10. Groww holdings: only if Groww works, call get_equity_portfolio_holdings with extra_cols ["quantity", "average_price"]. Values come as formatted strings, so let `check` compute value and P&L from quantity, average price and the NSE close. For each holding: weight, price against the 50 and 200 DMA (`mscan.py check SYM:QTY:AVG ...`, all holdings in one call; a BSE-only stock needs the web), results date within 2 weeks, growth quality and red flags from the Screener page. Name only holdings that need action: below the 200 DMA with weakening fundamentals, a thesis-breaking filing or concall, or a weight above 20%. If Groww is not connected, write "Holdings not checked: Groww not connected" and move on.
 11. Next week's plan:
    - Per bucket: risk-on means full risk per trade; neutral means half; risk-off means no new swing entries. Say which applies.
    - Open calls: which to hold, tighten or cut before next week, and why.

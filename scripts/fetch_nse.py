@@ -34,6 +34,14 @@ def session_date(body):
             return dt.datetime.strptime(parts[2], "%d-%b-%Y").date()
 
 
+def deals_date(body):
+    for line in body.decode("utf-8", "replace").splitlines()[1:]:
+        try:
+            return dt.datetime.strptime(line.split(",")[0].strip().title(), "%d-%b-%Y").date()
+        except ValueError:
+            continue
+
+
 def main():
     today = dt.datetime.now(IST).date()
     log, last = [], None
@@ -60,15 +68,16 @@ def main():
                 os.makedirs(f"data/nse/{sub}", exist_ok=True); open(path, "wb").write(b)
             else:
                 log.append(f"{d}: {sub} {c}")
-        if d == today:
-            for name in ("bulk", "block"):
-                c, b = get(f"{ARC}/content/equities/{name}.csv")
-                if c == 200 and b:
-                    os.makedirs("data/nse/deals", exist_ok=True); open(f"data/nse/deals/{name}_{tag}.csv", "wb").write(b)
-                else:
-                    log.append(f"{d}: {name} deals {c}")
         last = d
         log.append(f"{d}: ok")
+    # NSE's deals files hold only the latest session, and this job often starts after midnight IST, so name them by the date inside.
+    for name in ("bulk", "block"):
+        c, b = get(f"{ARC}/content/equities/{name}.csv")
+        d = deals_date(b) if c == 200 else None
+        if d:
+            os.makedirs("data/nse/deals", exist_ok=True); open(f"data/nse/deals/{name}_{d:%d%m%Y}.csv", "wb").write(b)
+        else:
+            log.append(f"{name} deals: {c if c != 200 else 'no rows'}")
     for sub in ("eq", "idx", "deals"):
         folder = f"data/nse/{sub}"
         if os.path.isdir(folder):
