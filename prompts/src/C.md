@@ -10,7 +10,7 @@ WINDOW: since 7:00 AM IST on the previous weekday (Monday: since Friday 7:00 AM,
 (Run this every day, holidays included: news does not stop.)
 
 {LADDER}
-Extra for this task: Groww fetch_fundamentals_screener takes plain-language queries by cap band and metric ("midcap defence ROE >15% D/E <0.5") and returns nothing if you name an index; STOCKS_IN_NEWS is a list of leads, not facts; get_budget_announcement has Budget 2026 figures; fetch_ipo_listings covers mainboard and SME IPOs. For price history of any NSE stock use `python3 mscan.py show SYMBOL`.
+Extra for this task: Groww fetch_fundamentals_screener takes plain-language queries by cap band and metric ("midcap defence ROE >15% D/E <0.5") and returns nothing if you name an index; STOCKS_IN_NEWS is a list of leads, not facts; get_budget_announcement has Budget 2026 figures; fetch_ipo_listings covers mainboard and SME IPOs. For price history and trend of any NSE stock use `python3 mscan.py show SYMBOL` and `tech SYMBOL`; for corporate actions `ca SYMBOL`.
 
 NEWS SOURCES, IN ORDER OF TRUST
 1. Primary: NSE and BSE corporate announcements; SEBI press releases, circulars and orders; RBI press releases; PIB (Cabinet and CCEA decisions; Railways, MoRTH/NHAI, Defence/DAC, Power, MNRE, MeitY and semiconductors, Ports and Shipping, Heavy Industries, PLI); Union and state budget documents; official data (CPI/WPI, IIP, GST, core sector, trade, PMI).
@@ -41,13 +41,13 @@ Pick from today's verified items, results or the theme watchlist; prefer midcaps
 - Order book or pipeline: size against revenue, execution rate, customer concentration.
 - The latest results, presentation and concall, read as above.
 - Valuation: P/E and EV/EBITDA against its own 5- and 10-year median and peers; PEG and growth quality as below; a reverse DCF (the 10-year growth the price implies at a 12% cost of equity) and whether that growth is achievable.
-- Timing (`mscan.py show`): price against the 200 DMA and 30-week average, distance from the 52-week high, basing or still falling.
+- Timing (`mscan.py tech`): price against the 200 DMA and 30-week average, distance from the 52-week high, basing or still falling.
 - Catalysts in the next 12 months, the main risks, and what would break the thesis.
 {PEG}
 Call: BUY NOW (with staging, for example one-third now and the rest on a pullback to ₹x or after results), ACCUMULATE BELOW ₹x, WAIT FOR ₹x or an event, or AVOID. Give the horizon and conviction (High or Medium).
 
 CONTINUITY
-Gmail search (in:sent OR in:draft) subject:"Market News" newer_than:8d and read the latest 3 as plain text. Carry forward the theme watchlist and the IDEAS LEDGER, and don't repeat items already covered. Check each ledger idea's last close (`mscan.py show`, Groww get_ltp, or the groww.in page). If none are found, start fresh and say so in one line.
+Gmail search (in:sent OR in:draft) subject:"Market News" newer_than:8d and read the latest 3 as plain text. Carry forward the theme watchlist and the IDEAS LEDGER, and don't repeat items already covered. Check each ledger idea's last close (`mscan.py check SYM ...`). If none are found, start fresh and say so in one line.
 
 {EMAIL}
 Subject: [Market News] DD Mon YYYY

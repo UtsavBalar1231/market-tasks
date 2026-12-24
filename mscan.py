@@ -1,17 +1,29 @@
 """Market scanner for the scheduled market tasks.
 
 History comes from eod2_data (NSE end-of-day mirror on GitHub, split/bonus adjusted, synced about weekly).
-Sessions after eod2's last sync come from this repo's daily NSE files (data/nse, written by the GitHub
-Action), then from --extra CSV files (candles the run fetched itself). Commands:
+Sessions after eod2's last sync are filled from NSE itself, first source that has the session wins:
+  repo   this repo's daily NSE files (data/nse, written by the GitHub Action)
+  file   the same daily files straight from nsearchives.nseindia.com (delivery included)
+  mcp    NSE's official MCP server, end of day (no delivery)
+  live   NSE's official MCP server, live market, after 15:40 IST (last trade, not official close: provisional)
+  extra  --extra CSV files (candles the run fetched itself)
+A split or bonus after eod2's last sync is adjusted using NSE corporate actions. Commands:
 
   python3 mscan.py day                    trading-day check, data freshness, sessions still missing
   python3 mscan.py scan [--extra f.csv]   regime, breadth, sectors, top 20 per bucket, charts.html
   python3 mscan.py show SYM ... [--extra] last 60 sessions per symbol (index names in quotes work too)
   python3 mscan.py week [--extra]         weekly scoreboard and charts.html
+  python3 mscan.py tech SYM ...           daily and weekly trend, RSI, MACD, ADX, MFI, OBV, ATR, supertrend, swing levels
+  python3 mscan.py check SYM[:QTY[:AVG[:STOP]]] ...   holdings or open calls against stop, moving averages, 52-week range
+  python3 mscan.py ca SYM ...             NSE corporate actions, last 12 months and announced
+  python3 mscan.py deals                  latest NSE bulk and block deals in universe stocks
+  python3 mscan.py pulse                  VIX, breadth, index P/E percentiles, strongest and weakest indices
+  python3 mscan.py live SYM ...           live NSE quotes, 1 to 3 minutes behind
+  python3 mscan.py nse eod|live [TOOL [JSON]]   call any NSE MCP tool; without TOOL, list them
 
 --extra CSV columns: symbol,date(YYYY-MM-DD),open,high,low,close,volume[,deliv_qty]
 """
-import csv, io, os, sys, json, datetime as dt, urllib.request, urllib.parse
+import csv, io, os, sys, json, time, datetime as dt, urllib.request, urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 
 EOD2 = "https://raw.githubusercontent.com/BennyThadikaran/eod2_data/main/"
@@ -29,6 +41,10 @@ SANS = "'Fira Sans',-apple-system,'Segoe UI',Roboto,Arial,sans-serif"
 MONO = "'Fira Code',Menlo,Consolas,monospace"
 SPARK = "▁▂▃▄▅▆▇█"
 EXTRA, HTML, NOTES = {}, [], []
+ARC = "https://nsearchives.nseindia.com"
+ARC_UA = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0 Safari/537.36",
+          "Accept": "*/*", "Referer": "https://www.nseindia.com/"}
+MCP_URL = {"eod": "https://mcp.nseindia.in/bhavcopy/cm/mcp", "live": "https://mcp.nseindia.in/cmmkt/mcp"}
 
 
 def fetch(url):
@@ -78,24 +94,219 @@ def sessions_after(a, b, hol):
     return out
 
 
-_NSE = {}
+# ---- NSE's official MCP servers (free, no login) ----
+_MCP = {}
+
+
+def mcp_rpc(server, method, params=None, notify=False):
+    st = _MCP.setdefault(server, {"h": {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}, "id": 0})
+    body = {"jsonrpc": "2.0", "method": method}
+    if params is not None:
+        body["params"] = params
+    if not notify:
+        st["id"] += 1
+        body["id"] = st["id"]
+    req = urllib.request.Request(MCP_URL[server], data=json.dumps(body).encode(), headers=st["h"])
+    with urllib.request.urlopen(req, timeout=40) as resp:
+        if resp.headers.get("Mcp-Session-Id"):
+            st["h"]["Mcp-Session-Id"] = resp.headers["Mcp-Session-Id"]
+        text = resp.read().decode("utf-8", "replace")
+        stream = "event-stream" in (resp.headers.get("Content-Type") or "")
+    if notify:
+        return None
+    if stream:
+        text = [x[5:] for x in text.splitlines() if x.startswith("data:")][-1]
+    out = json.loads(text)
+    if "error" in out:
+        raise RuntimeError(out["error"])
+    return out["result"]
+
+
+def mcp_open(server):
+    if server not in _MCP or "ready" not in _MCP[server]:
+        mcp_rpc(server, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "mscan", "version": "1"}})
+        mcp_rpc(server, "notifications/initialized", notify=True)
+        _MCP[server]["ready"] = True
+
+
+def mcp(server, tool, **args):
+    """Result of one NSE MCP tool as parsed JSON, or None after two failed tries."""
+    for attempt in range(2):
+        try:
+            mcp_open(server)
+            res = mcp_rpc(server, "tools/call", {"name": tool, "arguments": args})
+            out = json.loads("".join(c.get("text", "") for c in res["content"]))
+            return None if res.get("isError") or (isinstance(out, dict) and out.get("error")) else out
+        except Exception as e:
+            err = e
+            _MCP.pop(server, None)
+            time.sleep(1 + attempt)
+    note = f"NSE MCP {server}/{tool} failed: {type(err).__name__}"
+    if note not in NOTES:
+        NOTES.append(note)
+    return None
+
+
+def eq_row(q, close="close", o="open", h="high", l="low"):
+    return {"SERIES": "", "OPEN_PRICE": q[o], "HIGH_PRICE": q[h], "LOW_PRICE": q[l], "CLOSE_PRICE": q[close], "TTL_TRD_QNTY": q["volume"], "DELIV_QTY": ""}
+
+
+LIVE_ALIAS = {"nifty smlcap": "nifty smallcap", "nifty fin service": "nifty financial services", "nifty pvt bank": "nifty private bank",
+              "nifty healthcare": "nifty healthcare index", "nifty consr durbl": "nifty consumer durables", "nifty oil and gas": "nifty oil & gas",
+              "nifty ind defence": "nifty india defence", "nifty capital mkt": "nifty capital markets", "nifty infra": "nifty infrastructure",
+              "nifty consumption": "nifty india consumption"}
+
+
+def mcp_indices(d):
+    """All NSE index rows for exactly date d from the end-of-day server, else (today, after close) the live server."""
+    snap = mcp("eod", "get_index_snapshot", date=str(d), filter="") or {}
+    ix = {i["indexName"].lower(): {"Open Index Value": i.get("open"), "High Index Value": i.get("high"), "Low Index Value": i.get("low"),
+                                   "Closing Index Value": i.get("close"), "Volume": i.get("volume"), "P/E": i.get("pe")}
+          for i in snap.get("indices", []) if i.get("date") == str(d)}
+    if ix:
+        return ix, "mcp"
+    now = dt.datetime.now(IST)
+    if d == now.date() and now.time() >= dt.time(15, 40):
+        for i in [x for g in ((mcp("live", "cm_get_live_indices", group="all", nameFilter="") or {}).get("indices") or {}).values() for x in g]:
+            if (i.get("timeVal") or "").startswith(f"{d:%d-%b-%Y}"):
+                n = i["indexName"].lower()
+                n = LIVE_ALIAS.get(n, n.replace("nifty smlcap", "nifty smallcap"))
+                ix[n] = {"Open Index Value": i["open"], "High Index Value": i["high"], "Low Index Value": i["low"], "Closing Index Value": i["last"], "Volume": 0, "P/E": ""}
+    return ix, "live" if ix else None
+
+
+def mcp_stock(sym, d, src):
+    if src == "live":
+        q = (mcp("live", "cm_get_stock_quote", symbol=sym) or {}).get("stock") or {}
+        if q.get("latestTimestamp", "").startswith(str(d)) and q.get("openPrice"):
+            return eq_row(q, "lastTradedPrice", "openPrice", "highPrice", "lowPrice")
+        return None
+    j = mcp("eod", "get_stock_history", symbol=sym, months=1, endDate=str(d)) or {}
+    return next((eq_row(r) for r in j.get("data", []) if r["date"] == str(d)), None)
+
+
+def prefill(symbols):
+    """Load many stocks at once for the sessions that only the MCP servers have."""
+    for d, src in list(SRC.items()):
+        if src not in ("mcp", "live"):
+            continue
+        eq = _NSE[d][0]
+        todo = [s for s in symbols if s not in eq]
+        if src == "mcp":
+            for i in range(0, len(todo), 50):
+                for q in (mcp("eod", "get_bulk_quote", symbols=todo[i:i + 50]) or {}).get("quotes", []):
+                    if q.get("date") == str(d) and q.get("close"):
+                        eq[q["symbol"]] = eq_row(q)
+            todo = [s for s in todo if s not in eq]
+        with ThreadPoolExecutor(6) as ex:
+            for s, row in zip(todo, ex.map(lambda s: mcp_stock(s, d, src), todo)):
+                eq[s] = row
+
+
+def nse_get(path):
+    """A daily report straight from NSE's archive; only successful downloads are cached."""
+    local = os.path.join(CACHE, "nse_" + os.path.basename(path))
+    if os.path.exists(local):
+        return open(local).read()
+    try:
+        body = urllib.request.urlopen(urllib.request.Request(ARC + path, headers=ARC_UA), timeout=30).read().decode("utf-8", "replace")
+    except Exception:
+        return ""
+    os.makedirs(CACHE, exist_ok=True)
+    open(local, "w").write(body)
+    return body
+
+
+def parse_eq(body, d):
+    eq = {}
+    for r in csv.DictReader(io.StringIO(body or "")):
+        r = {k.strip(): (v or "").strip() for k, v in r.items() if k}
+        if r.get("SERIES") in ("EQ", "BE") and r.get("DATE1") and dt.datetime.strptime(r["DATE1"], "%d-%b-%Y").date() == d:
+            eq[r["SYMBOL"]] = r
+    return eq
+
+
+def parse_idx(body, d):
+    ix = {}
+    for r in csv.DictReader(io.StringIO(body or "")):
+        r = {k.strip(): (v or "").strip() for k, v in r.items() if k}
+        if r.get("Index Name") and r.get("Index Date") == f"{d:%d-%m-%Y}":
+            ix[r["Index Name"].lower()] = r
+    return ix
+
+
+_NSE, SRC = {}, {}
 
 
 def nse_files(d):
-    """This repo's NSE daily files for date d, as ({SYMBOL: row}, {index name lower: row})."""
+    """NSE's session d as ({SYMBOL: row}, {index name lower: row}) from the first source that has it; SRC[d] names the source."""
     if d not in _NSE:
         tag = f"{d:%d%m%Y}"
-        eq, ix = {}, {}
-        for r in csv.DictReader(io.StringIO(fetch(f"{REPO}data/nse/eq/sec_bhavdata_full_{tag}.csv") or "")):
-            r = {k.strip(): (v or "").strip() for k, v in r.items() if k}
-            if r.get("SERIES") in ("EQ", "BE") and r.get("DATE1") and dt.datetime.strptime(r["DATE1"], "%d-%b-%Y").date() == d:
-                eq[r["SYMBOL"]] = r
-        for r in csv.DictReader(io.StringIO(fetch(f"{REPO}data/nse/idx/ind_close_all_{tag}.csv") or "")):
-            r = {k.strip(): (v or "").strip() for k, v in r.items() if k}
-            if r.get("Index Name"):
-                ix[r["Index Name"].lower()] = r
+        paths = f"sec_bhavdata_full_{tag}.csv", f"ind_close_all_{tag}.csv"
+        src = "repo"
+        eq = parse_eq(fetch(f"{REPO}data/nse/eq/{paths[0]}"), d)
+        ix = parse_idx(fetch(f"{REPO}data/nse/idx/{paths[1]}"), d) if eq else {}
+        if not eq:
+            src, eq = "file", parse_eq(nse_get("/products/content/" + paths[0]), d)
+        if not ix:
+            ix = parse_idx(nse_get("/content/indices/" + paths[1]), d)
+        if not ix or not eq:
+            mix, msrc = mcp_indices(d)
+            ix = ix or mix
+            src = src if eq else msrc
         _NSE[d] = (eq, ix)
+        if src:
+            SRC[d] = src
     return _NSE[d]
+
+
+def stock_row(sym, d):
+    eq = nse_files(d)[0]
+    if sym not in eq and SRC.get(d) in ("mcp", "live"):
+        eq[sym] = mcp_stock(sym, d, SRC[d])
+    return eq.get(sym)
+
+
+_IDX_MCP = {}
+
+
+def index_row(key, d):
+    """NSE's daily index file leaves out a few indices (Nifty Capital Goods), so those come from the MCP server."""
+    ix = nse_files(d)[1]
+    if key not in ix and SRC.get(d) in ("repo", "file"):
+        if d not in _IDX_MCP:
+            _IDX_MCP[d] = mcp_indices(d)[0]
+        return _IDX_MCP[d].get(key)
+    return ix.get(key)
+
+
+def mcp_history(sym, months=24):
+    """Daily candles from the MCP server for a stock eod2 does not carry, split and bonus adjusted."""
+    rows, end = {}, "today"
+    for _ in range(months // 3):
+        j = mcp("eod", "get_stock_history", symbol=sym, months=3, endDate=end)
+        if not j or not j.get("data"):
+            break
+        for r in j["data"]:
+            d = dt.date.fromisoformat(r["date"])
+            rows[d] = {"d": d, "o": r["open"], "h": r["high"], "l": r["low"], "c": r["close"], "v": r["volume"], "dlv": None, "pe": None,
+                       "series": r.get("series") or "EQ", "src": "mcp"}
+        end = str(min(rows) - dt.timedelta(days=1))
+    out = [rows[d] for d in sorted(rows)]
+    for a in actions(sym, out[0]["d"], out[-1]["d"]) if out else []:
+        adjust(out, dt.date.fromisoformat(a["exDate"]), a.get("adjustmentFactor") or 1)
+    return out
+
+
+def actions(sym, a, b):
+    return (mcp("eod", "get_corporate_actions", symbol=sym, fromDate=str(a), toDate=str(b)) or {}).get("actions", [])
+
+
+def adjust(rows, ex, f):
+    if f != 1:
+        for r in rows:
+            if r["d"] < ex:
+                r.update({k: r[k] and round(r[k] * f, 2) for k in "ohlc"}, v=r["v"] / f, dlv=r["dlv"] and r["dlv"] / f)
 
 
 def load_extra(paths):
@@ -112,6 +323,12 @@ def load_extra(paths):
 _SER = {}
 
 
+def last_session(hol):
+    """Newest date whose session can be complete: today only on a trading day after 15:40 IST."""
+    now = dt.datetime.now(IST)
+    return now.date() if now.time() >= dt.time(15, 40) else now.date() - dt.timedelta(days=1)
+
+
 def series(name):
     key = name.lower()
     if key in _SER:
@@ -123,23 +340,33 @@ def series(name):
             rows.append({"d": dt.date.fromisoformat(r["Date"]), "o": num(r["Open"]), "h": num(r["High"]), "l": num(r["Low"]),
                          "c": c, "v": num(r.get("Volume")) or 0, "dlv": num(r.get("DLV_QTY")), "pe": num(r.get("P/E")),
                          "series": r.get("Series") or "EQ", "src": "eod2"})
+    is_index = key.startswith("nifty") or key == "india vix"
+    if not rows and not is_index:
+        rows = mcp_history(name.upper())
+    if not rows and not is_index:
+        rows += sorted(EXTRA.get(key, {}).values(), key=lambda x: x["d"])
+        _SER[key] = rows
+        return rows
     last = rows[-1]["d"] if rows else dt.date.today() - dt.timedelta(days=30)
     _, hol = meta()
-    for d in sessions_after(last, dt.datetime.now(IST).date(), hol):
-        eq, ix = nse_files(d)
-        r = ix.get(key) if key in [i.lower() for i in INDICES] or key.startswith("nifty") or key == "india vix" else None
-        if r:
+    for d in sessions_after(last, last_session(hol), hol):
+        r = index_row(key, d) if is_index else None
+        if r and num(r["Closing Index Value"]):
             rows.append({"d": d, "o": num(r["Open Index Value"]), "h": num(r["High Index Value"]), "l": num(r["Low Index Value"]),
                          "c": num(r["Closing Index Value"]), "v": num(r.get("Volume")) or 0, "dlv": None, "pe": num(r.get("P/E")),
-                         "series": "IDX", "src": "nse"})
+                         "series": "IDX", "src": SRC.get(d, "file")})
             continue
-        r = eq.get(name.upper())
-        if r:
-            if rows and num(r["OPEN_PRICE"]) and num(r["OPEN_PRICE"]) / rows[-1]["c"] < 0.7:
-                NOTES.append(f"{name}: {d} opened {num(r['OPEN_PRICE']) / rows[-1]['c'] - 1:+.0%} vs prior close; check for a split or bonus")
+        r = None if is_index else stock_row(name.upper(), d)
+        if r and num(r["CLOSE_PRICE"]):
+            if rows and num(r["OPEN_PRICE"]) and num(r["OPEN_PRICE"]) / rows[-1]["c"] < 0.85:
+                gap = f"{name}: {d} opened {num(r['OPEN_PRICE']) / rows[-1]['c'] - 1:+.0%} vs prior close"
+                f = [a for a in actions(name.upper(), d, d) if (a.get("adjustmentFactor") or 1) != 1]
+                for a in f:
+                    adjust(rows, d, a["adjustmentFactor"])
+                NOTES.append(gap + (f"; adjusted for {f[0]['purpose']}" if f else "; no split or bonus found on NSE, check the news"))
             rows.append({"d": d, "o": num(r["OPEN_PRICE"]), "h": num(r["HIGH_PRICE"]), "l": num(r["LOW_PRICE"]),
                          "c": num(r["CLOSE_PRICE"]), "v": num(r["TTL_TRD_QNTY"]) or 0, "dlv": num(r.get("DELIV_QTY")), "pe": None,
-                         "series": r["SERIES"], "src": "nse"})
+                         "series": r["SERIES"] or (rows[-1]["series"] if rows else "EQ"), "src": SRC.get(d, "file")})
     last = rows[-1]["d"] if rows else dt.date.min
     rows += sorted((x for x in EXTRA.get(key, {}).values() if x["d"] > last), key=lambda x: x["d"])
     _SER[key] = rows
@@ -336,12 +563,15 @@ def cmd_day():
     last = max(r["d"] for r in series("nifty 50") if r["src"] == "eod2")
     upto = today if (trading and closed) else today - dt.timedelta(days=1)
     missing = sessions_after(last, upto, hol)
-    covered = [d for d in missing if nse_files(d)[0]]
+    covered = [d for d in missing if nse_files(d) and d in SRC]
     status = json.loads(fetch(REPO + "data/status.json") or "{}")
     print(f"NOW {now:%Y-%m-%d %a %H:%M} IST | TRADING_DAY {'yes' if trading else 'no'} | MARKET {'closed' if closed or not trading else 'open'}")
     print(f"EOD2_LAST {last} | REPO_NSE_LAST {status.get('last_session', 'none')} ({status.get('note', 'no status file')})")
     print("SESSIONS_AFTER_EOD2 " + (",".join(map(str, missing)) or "none"))
+    print("FILLED_FROM_NSE " + (", ".join(f"{d} [{SRC[d]}]" for d in covered) or "none") + "  (repo/file = official close with delivery, mcp = official close, live = last trade, provisional)")
     print("STILL_MISSING " + (",".join(str(d) for d in missing if d not in covered) or "none") + "  <- fill these with --extra candles")
+    for n in NOTES:
+        print("NOTE " + n)
 
 
 def cmd_scan():
@@ -350,6 +580,8 @@ def cmd_scan():
         list(ex.map(lambda n: eod2(f"daily/{n.lower()}.csv"), [u["symbol"] for u in uni] + INDICES + ["nifty " + s for s in SECTORS]))
     for name in INDICES:
         print(idx_text(name))
+    prefill([u["symbol"] for u in uni])
+    pulse()
     t = tracker()
     out = []
     for u in uni:
@@ -387,6 +619,188 @@ def cmd_scan():
     write_html()
 
 
+def pulse():
+    """Market state from the NSE MCP servers. Each line is skipped if its tool fails."""
+    m = mcp("eod", "get_market_mood", date="today")
+    if m:
+        s, v = m.get("stock_breadth") or {}, m.get("india_vix") or {}
+        print(f"NSE mood {m['date']} [mcp]: {s.get('up')} up / {s.get('down')} down of {s.get('stocks')} mainboard stocks ({s.get('up_pct')}% up)"
+              + (f"; VIX {v['level']}, {v['change_1d_pct']:+}% day, percentile {v['range']['percentile']} of the last {v['range']['trading_days']} sessions" if v.get("range") else ""))
+    w = mcp("live", "cm_get_market_wrap")
+    if w and w.get("fiftyTwoWeek"):
+        print(f"52-week extremes {w['date']} {w['time']} [live{'' if w.get('final') else ', INTRADAY'}]: {w['fiftyTwoWeek']['newHighs']} new highs, {w['fiftyTwoWeek']['newLows']} new lows")
+    for n in ("Nifty 50", "Nifty Midcap 150", "Nifty Smallcap 250"):
+        q = mcp("eod", "get_index_valuation", indexName=n, months=60, date="today")
+        if q and q.get("pe"):
+            print(f"{n} P/E {q['pe']['current']} (median {q['pe']['median']}, percentile {q['pe']['percentile']}), P/B {q['pb']['current']} (percentile {q['pb']['percentile']}) "
+                  f"against {q['window_from']} to {q['window_to']} [mcp]")
+
+
+def cmd_pulse():
+    pulse()
+    for p in ("1D", "1W", "1M", "3M"):
+        j = mcp("eod", "get_index_movers", date="today", period=p, n=5, scope="equity")
+        if j:
+            side = lambda k: ", ".join(f"{x['index']} {x['return_pct']:+}" for x in j.get(k, []))
+            print(f"Indices {p} to {j['date']}: strongest {side('gainers')} | weakest {side('losers')}")
+    for n in NOTES:
+        print("NOTE " + n)
+
+
+def ema(xs, n):
+    out = [sum(xs[:n]) / n]
+    for x in xs[n:]:
+        out.append(out[-1] + (x - out[-1]) * 2 / (n + 1))
+    return out
+
+
+def wilder(xs, n):
+    out = [sum(xs[:n]) / n]
+    for x in xs[n:]:
+        out.append((out[-1] * (n - 1) + x) / n)
+    return out
+
+
+def adx(h, l, c, n=14):
+    tr, up, dn = [], [], []
+    for i in range(1, len(c)):
+        u, d = h[i] - h[i - 1], l[i - 1] - l[i]
+        up.append(u if u > d and u > 0 else 0); dn.append(d if d > u and d > 0 else 0)
+        tr.append(max(h[i] - l[i], abs(h[i] - c[i - 1]), abs(l[i] - c[i - 1])))
+    t, p, m = wilder(tr, n), wilder(up, n), wilder(dn, n)
+    pdi, mdi = [100 * a / b if b else 0 for a, b in zip(p, t)], [100 * a / b if b else 0 for a, b in zip(m, t)]
+    return wilder([100 * abs(a - b) / (a + b) if a + b else 0 for a, b in zip(pdi, mdi)], n)[-1], pdi[-1], mdi[-1]
+
+
+def supertrend(h, l, c, n=10, k=3):
+    tr = [h[0] - l[0]] + [max(h[i] - l[i], abs(h[i] - c[i - 1]), abs(l[i] - c[i - 1])) for i in range(1, len(c))]
+    a = wilder(tr, n)
+    up = dn = None
+    bull = True
+    for j, i in enumerate(range(n - 1, len(c))):
+        mid = (h[i] + l[i]) / 2
+        u, d = mid + k * a[j], mid - k * a[j]
+        if up is not None:
+            u = u if u < up or c[i - 1] > up else up
+            d = d if d > dn or c[i - 1] < dn else dn
+            bull = c[i] >= d if bull else c[i] > u
+        up, dn = u, d
+    return ("up", dn) if bull else ("down", up)
+
+
+def bars(rows):
+    return ([r["h"] or r["c"] for r in rows], [r["l"] or r["c"] for r in rows], [r["c"] for r in rows], [r["v"] for r in rows])
+
+
+def weekly(rows):
+    wk = {}
+    for r in rows:
+        k = r["d"].isocalendar()[:2]
+        h, l = r["h"] or r["c"], r["l"] or r["c"]
+        if k in wk:
+            w = wk[k]
+            w.update(h=max(w["h"], h), l=min(w["l"], l), c=r["c"], v=w["v"] + r["v"], d=r["d"])
+        else:
+            wk[k] = {"d": r["d"], "h": h, "l": l, "c": r["c"], "v": r["v"]}
+    return list(wk.values())
+
+
+def f2(x):
+    return "n/a" if x is None else f"{x:.2f}"
+
+
+def cmd_tech(names):
+    for s in names:
+        rows = series(s)
+        if len(rows) < 60:
+            print(f"\n{s}: only {len(rows)} sessions, too few"); continue
+        h, l, c, v = bars(rows)
+        e20, e12, e26 = ema(c, 20)[-1], ema(c, 12), ema(c, 26)
+        macd = [a - b for a, b in zip(e12[-len(e26):], e26)]
+        sig = ema(macd, 9)[-1]
+        ax, pdi, mdi = adx(h, l, c)
+        st, sv = supertrend(h, l, c)
+        atr = sum(max(h[i] - l[i], abs(h[i] - c[i - 1]), abs(l[i] - c[i - 1])) for i in range(len(c) - 14, len(c))) / 14
+        tp = [(a + b + d) / 3 for a, b, d in zip(h, l, c)]
+        pos = sum(tp[i] * v[i] for i in range(-14, 0) if tp[i] > tp[i - 1]); neg = sum(tp[i] * v[i] for i in range(-14, 0) if tp[i] < tp[i - 1])
+        obv = [0]
+        for i in range(1, len(c)):
+            obv.append(obv[-1] + (v[i] if c[i] > c[i - 1] else -v[i] if c[i] < c[i - 1] else 0))
+        lows = [(rows[i]["d"], l[i]) for i in range(max(len(l) - 120, 3), len(l) - 3) if l[i] == min(l[i - 3:i + 4])]
+        highs = [(rows[i]["d"], h[i]) for i in range(max(len(h) - 120, 3), len(h) - 3) if h[i] == max(h[i - 3:i + 4])]
+        w = weekly(rows); wh, wl, wc = [x["h"] for x in w], [x["l"] for x in w], [x["c"] for x in w]
+        s10, s30, s30p = sma(wc, 10), sma(wc, 30), sma(wc, 30, -4)
+        print(f"\n{s} {rows[-1]['d']} [{rows[-1]['src']}] close {c[-1]:.2f}")
+        print(f"  Daily: EMA20 {e20:.2f}, SMA50 {f2(sma(c, 50))}, SMA200 {f2(sma(c, 200))}, RSI14 {rsi(c):.1f}, MACD hist {macd[-1] - sig:+.2f}, ADX14 {ax:.1f} (+DI {pdi:.1f}, -DI {mdi:.1f}), "
+              f"MFI14 {100 * pos / (pos + neg) if pos + neg else 50:.0f}, ATR14 {atr:.2f} ({atr / c[-1] * 100:.1f}%), supertrend(10,3) {st} at {sv:.2f}, OBV {'above' if obv[-1] > sma(obv, 20) else 'below'} its 20-day average")
+        if s30:
+            wst = supertrend(wh, wl, wc) if len(wc) > 20 else None
+            print(f"  Weekly ({len(wc)} bars, last one {'complete' if w[-1]['d'].weekday() == 4 else 'may be partial'}): 10w avg {s10:.2f}, 30w avg {s30:.2f} ({'rising' if s30p and s30 > s30p else 'falling'}), RSI14 {rsi(wc):.1f}"
+                  + (f", supertrend {wst[0]} at {wst[1]:.2f}" if wst else ""))
+        print("  Swing lows " + (", ".join(f"{p:.2f} ({d:%d %b})" for d, p in lows[-4:]) or "none") + " | swing highs " + (", ".join(f"{p:.2f} ({d:%d %b})" for d, p in highs[-4:]) or "none"))
+    for n in NOTES:
+        print("NOTE " + n)
+
+
+def cmd_check(items):
+    print("symbol,date,source,close,day_pct,stop,vs_stop_pct,status,sma50,sma200,rsi14,atr14,pct_from_hi52,value,pnl,pnl_pct")
+    value = cost = 0
+    for it in items:
+        sym, *x = it.split(":")
+        qty, avg, stop = ([num(i) for i in x] + [None] * 3)[:3]
+        rows = series(sym)
+        if len(rows) < 20:
+            print(f"{sym},n/a: not on NSE or no data"); continue
+        h, l, c, _ = bars(rows)
+        atr = sum(max(h[i] - l[i], abs(h[i] - c[i - 1]), abs(l[i] - c[i - 1])) for i in range(len(c) - 14, len(c))) / 14
+        status = "no stop" if not stop else "BELOW STOP" if c[-1] <= stop else "TOUCHED TODAY" if l[-1] <= stop else "WITHIN 1 ATR" if c[-1] - stop <= atr else "ok"
+        val, pnl = qty and qty * c[-1], qty and avg and qty * (c[-1] - avg)
+        if pnl is not None:
+            value += val; cost += qty * avg
+        print(",".join(str(i) for i in (sym, rows[-1]["d"], rows[-1]["src"], c[-1], ret(c, 1), stop or "", round((c[-1] / stop - 1) * 100, 1) if stop else "", status,
+                                         f2(sma(c, 50)), f2(sma(c, 200)), round(rsi(c), 1), round(atr, 2), round((c[-1] / max(h[-252:]) - 1) * 100, 1),
+                                         round(val) if val else "", round(pnl) if pnl is not None else "", round((c[-1] / avg - 1) * 100, 1) if avg else "")))
+    if cost:
+        print(f"TOTAL cost {cost:.0f}, value {value:.0f}, P&L {value - cost:+.0f} ({(value / cost - 1) * 100:+.1f}%)")
+    for n in NOTES:
+        print("NOTE " + n)
+
+
+def cmd_ca(names):
+    t = dt.datetime.now(IST).date()
+    for s in names:
+        a = actions(s.upper(), t - dt.timedelta(days=365), t + dt.timedelta(days=120))
+        print(f"{s}: " + ("; ".join(f"{x['exDate']}{' UPCOMING' if x['exDate'] > str(t) else ''} {x['purpose']}" for x in a) or "none found on NSE"))
+    for n in NOTES:
+        print("NOTE " + n)
+
+
+def cmd_deals():
+    uni = {u["symbol"] for u in universe()}
+    for kind in ("bulk", "block"):
+        rows = [{(k or "").strip(): (v or "").strip() for k, v in r.items() if k} for r in csv.DictReader(io.StringIO(nse_get(f"/content/equities/{kind}.csv")))]
+        hit = [r for r in rows if r.get("Symbol") in uni]
+        print(f"{kind.upper()} deals [NSE file], dates {', '.join(sorted({r['Date'] for r in rows if r.get('Date')})) or 'none'}: {len(rows)} in all, {len(hit)} in universe stocks")
+        for r in hit:
+            print("  " + " | ".join(r.get(k, "") for k in ("Date", "Symbol", "Client Name", "Buy/Sell", "Quantity Traded", "Trade Price / Wght. Avg. Price")))
+
+
+def cmd_live(names):
+    for s in names:
+        q = (mcp("live", "cm_get_stock_quote", symbol=s.upper()) or {}).get("stock")
+        print(f"{s}: " + (f"{q['lastTradedPrice']} ({q['perChange']:+}%) O {q['openPrice']} H {q['highPrice']} L {q['lowPrice']} vol {q['volume']} at {q['latestTimestamp']}" if q else "not found on NSE"))
+
+
+def cmd_nse(a):
+    server = a[0] if a and a[0] in MCP_URL else sys.exit("usage: mscan.py nse eod|live [TOOL [JSON]]")
+    if len(a) > 1:
+        print(json.dumps(mcp(server, a[1], **json.loads(a[2] if len(a) > 2 else "{}")), ensure_ascii=False))
+    else:
+        mcp_open(server)
+        for t in mcp_rpc(server, "tools/list", {})["tools"]:
+            print(t["name"], list(t["inputSchema"].get("properties", {})), t["description"].split("\n")[0][:160])
+
+
 def cmd_show(names):
     for s in names:
         rows = series(s)
@@ -405,6 +819,7 @@ def cmd_week():
             wk[r["d"].isocalendar()[:2]] = r["c"]
         w = list(wk.values())
         print(idx_text(name) + f" | weekly close vs 20w avg {(w[-1] / sma(w, 20) - 1) * 100:+.1f}%, vs 50w avg {(w[-1] / sma(w, 50) - 1) * 100:+.1f}%")
+    pulse()
     t = tracker()
     sec = sectors()
     html_indices(INDICES + ["nifty bank"])
@@ -420,4 +835,5 @@ if __name__ == "__main__":
     if "--extra" in args:
         i = args.index("--extra"); load_extra(args[i + 1:]); args = args[:i]
     cmd = args[0] if args else "scan"
-    {"day": cmd_day, "scan": cmd_scan, "week": cmd_week}.get(cmd, lambda: cmd_show(args[1:]))()
+    {"day": cmd_day, "scan": cmd_scan, "week": cmd_week, "pulse": cmd_pulse, "tech": lambda: cmd_tech(args[1:]), "check": lambda: cmd_check(args[1:]),
+     "ca": lambda: cmd_ca(args[1:]), "deals": cmd_deals, "live": lambda: cmd_live(args[1:]), "nse": lambda: cmd_nse(args[1:])}.get(cmd, lambda: cmd_show(args[1:]))()
