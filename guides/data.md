@@ -10,11 +10,11 @@
 
 ## Start
 ```
-D=~/.chartmunshi/runs/$(date +%F-%H%M%S); mkdir -p "$D"; cd "$D"
+D="$PWD/chartmunshi-runs/$(date +%F-%H%M%S)"; mkdir -p "$D"; cd "$D"
 python3 CM/scripts/config.py show
 python3 CM/scripts/mscan.py day
 ```
-Work in that folder for the whole run. Needs Python 3.10+ and numpy; `charts.py` installs matplotlib if it is missing.
+Work in that folder for the whole run (on the user's own computer, use `~/.chartmunshi/runs/` in place of `$PWD/chartmunshi-runs/`). Keep it under the folder the session started in: in a cloud session, mail tools refuse to attach files from `/tmp` or the home folder. Use full paths, since the shell may return to its starting folder between commands. Needs Python 3.10+ and numpy; `charts.py` installs matplotlib if it is missing.
 
 **Then load the NSE connector tools.** Their names may not be visible until you search for them. If you have a tool-search tool, search once for `get_market_mood get_stock_vs_index get_volume_analysis get_bulk_quote` and once for `cm_get_market_wrap cm_get_stock_quote`. If a server is still connecting, search again after the next step. If they never appear, `mscan.py nse eod|live TOOL 'JSON'` calls the same NSE servers; log `nse-connector-missing` as friction.
 
