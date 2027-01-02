@@ -34,7 +34,9 @@ Who led and who lagged over 1 week, 1 month and 3 months, and what is turning.
 `mdata.py filings` for the week on ledger stocks, ideas and holdings. Read what matters.
 
 ## Step 9: Scorecard by strategy
-Score every call that was open, closed or triggered this week using `mscan.py show`: R = (exit or Friday's close - entry) / (entry - stop). Group by strategy, the user's own included. Put the real win rate next to the tested one and say which are working. Under 20 calls, say it's too early to tell. Update the running RECORD.
+Replay every pending, open or newly closed call in a single `strategies.py open SYM:STRATEGY:DATE:INITIAL_STOP ...` command using the original signal dates and stops. Inspect `open_calls.json` for missing calls and use `strategies.py scorecard` for the running totals. The local journal in `calls.sqlite3` retains versions of delivered-ledger calls. Repeated checks count once. If the journal is incomplete, disclose its coverage and reconcile earlier reports before claiming lifetime performance.
+
+Compute realized R from (simulated exit − simulated fill) / (simulated fill − **initial** stop). Report gross realized R and unrealized R separately. Pending or cancelled ideas are not closed trades. Use closed calls only for win rate and average realized R. Compare against the tested base rate, matched peers and the market. Revisit one earlier forecast and what changed. Under 20 closed calls, say it is too early to tell. Update the running RECORD.
 
 ## Step 10: Ideas and themes
 Which ideas are in their buy zone with the conditions met? Which themes got stronger or weaker?

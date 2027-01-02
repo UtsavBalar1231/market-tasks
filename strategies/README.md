@@ -5,7 +5,7 @@ Swing strategies live here, one JSON file each. Long-term screens are in [`scree
 ## How they did
 
 <!-- table -->
-Every NSE stock in the archive, 2016 to 2027, 0.4% costs. The Nifty 500 made 12% a year over that time and fell 38% at its worst.
+Historical simulation from 2016-01-01 through 2026-12-24, 0.4% costs. The Nifty 500 (price index) returned 12% a year and fell 38% at its worst.
 
 **Swing and position strategies**
 
@@ -38,9 +38,18 @@ Every NSE stock in the archive, 2016 to 2027, 0.4% costs. The Nifty 500 made 12%
 
 **Reward** is that portfolio's yearly return. Low is below the Nifty 500, medium is up to 5 points above it, high is more than that. Nothing got there.
 
-**Proof** says whether the strategy itself did anything, or whether the market did it. Each trade is compared with all stocks of a similar size over the same days. "Good" means it won by a margin that luck would rarely produce, both before and after 2022. "Mixed" means it came out ahead but could be luck. "Weak" means you can't tell. "Failed" means it lost to its own group, or lost money.
+**Proof** is a historical label. “Good” required a pooled t statistic of at least 2 and positive average edge on each side of 2022. Neither half had to reach 2 on its own. The six-month momentum strategy, for example, had t statistics of 4.2 and 0.6. The table uses the [archived prices](https://github.com/BennyThadikaran/eod2_data/tree/dfe18a43816c013189d6e472f8966eb73a69a5da) and the earlier trading rules. Its end date is the last quote in that replay.
 
-Strategies marked weak are switched off unless you allow experimental ones. Failed ones never get a position size, even if you switch them on.
+## Reading a new daily test
+
+Run `python scripts/strategies.py backtest --full` in a separate research home. New results go to `candidate_strategy_stats.json` or `long_test.json` under the settings directory. They require review before use.
+
+- A call has five sessions to fill at an eligible open. The initial stop stays fixed until a move of twice initial risk triggers a revision for the next session. A stop takes priority over a same-day rally. A rule or time exit executes at the next available open. Gaps can exceed the planned loss.
+- Trade statistics require five sessions plus the maximum holding period after the signal, even for early stops. Open trades still contribute to portfolio value at their latest close. A stale mark on a suspended stock can overstate realizable proceeds. Costs are charged on exit. The peer comparison uses same-day opens for opening exits and closes for intraday stops, where matching intraday prices are unavailable.
+- `edge` is the mean net advantage in percentage points per matched trade. The test groups centered trade outcomes by signal month, including calendar gaps. Newey–West standard errors use at least three monthly lags, extended to cover the longest observed holding period. Below 30 matched trades the output gives a count only. With fewer than 24 observed months or negligible variation it withholds the t statistic and assigns p = 1. The two-sided normal approximation uses a Bonferroni correction across strategies in this invocation. Repeated searches and subgroup comparisons add uncertainty beyond this correction. Both historical subperiods have been inspected. There is no untouched forward sample yet.
+- The 200 random portfolios measure sensitivity to limited slots in one history. Their range is not a confidence interval. A second `ranked_policy` diagnostic sorts fills within each strategy by signal-day momentum, caps risk using the actual fill and applies the configured weak-market policy when the index is below its 200-day average or fewer than 40% of eligible stocks clear theirs. It omits historical sector restrictions, manual checks, cross-strategy competition and reservations for unfilled calls.
+- Monthly `net` and `matched_index` are decimal returns. The comparator uses the prior close’s equity exposure and a zero return on cash. A missing exposed index day leaves the month’s comparison unknown. The long archive supplies the IIMA MF + RF proxy with unverified dividend treatment. Check the reported dates and benchmark identity before comparing returns. Neither series includes the costs of holding an index fund.
+- The long test scales liquidity limits by market turnover relative to its running peak. Raw histories with unresolved jumps leave the entry universe from the event onward. Research exports use the builder’s adjustments and require separate action review.
 
 ## What the research says
 
@@ -143,6 +152,8 @@ A screen has `price` rules in the same language, a `sort` (highest first), and `
 }
 ```
 
+The six built-in long-term backtests cover only the price rules. For each enabled screen, `strategies.py longterm N` checks company accounts for at most the first 2N stocks in price rank order and displays up to N results. It can miss strong businesses farther down the list. A score measures how many rules matched the latest snapshot. See [filing checks](../guides/analysis.md#filing-checks) before relying on it.
+
 <!-- numbers -->
 These are the numbers a screen can use:
 
@@ -152,21 +163,25 @@ These are the numbers a screen can use:
 | `sales5` | same over 5 years |
 | `eps3` | 3-year growth in earnings per share, % a year |
 | `eps5` | same over 5 years |
-| `sales_yoy` | sales growth on last year, mean of the last 2 quarters, % |
+| `sales_yoy` | latest quarter sales growth on the same quarter last year, % |
 | `profit_yoy` | same for net profit |
-| `profit_yoy_low` | the weaker of those 2 quarters |
+| `profit_yoy_low` | the weaker of the last two quarterly profit growth rates |
 | `margin_change` | operating margin of the last 2 quarters minus the same quarters a year ago, points |
 | `roce` | latest return on capital, % (return on equity for lenders) |
 | `roce5` | 5-year mean |
 | `roce5_low` | lowest of the 5 years |
-| `roce_recovery` | latest minus the lowest year |
+| `roce_recovery` | latest minus the lowest of five consecutive years |
 | `cash` | 3-year operating cash flow divided by net profit |
 | `debt_equity` | debt divided by equity |
 | `debt_change` | growth in debt over the last year, % |
 | `pe` | P/E |
 | `pe_vs_own` | P/E divided by its own 5-year median |
-| `peg` | P/E divided by the lower of 3 and 5-year growth in earnings per share |
+| `peg` | P/E divided by the lower of 3 and 5-year EPS growth, both at least 10%, six positive years, non-lenders only |
 | `market_cap` | ₹ crore |
+| `gnpa` | gross non-performing assets, % |
+| `nnpa` | net non-performing assets, % |
+| `credit_cost` | annualised credit cost, % |
+| `capital_ratio` | capital adequacy ratio, % |
 <!-- /numbers -->
 
 Save either one with `strategies.py add FILE.json`. Yours go into your own folder as `my-...`, so an update never overwrites them.
