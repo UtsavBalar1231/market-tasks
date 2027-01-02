@@ -129,3 +129,7 @@ Whatever passes becomes a strategy file and goes through the normal daily test, 
 ## Checked so far
 
 On made-up prices for 2,200 stocks, `gpu_test.py` passed 24 of 2,808 settings when I hid a momentum effect in the data, and the two ideas that passed were both momentum. With no effect in the data it passed none. Each run took under a minute on a CPU. The downloader and builder have only run on sample months from 1999, 2004 and 2024. Nothing here has run on the full history yet, or on a GPU.
+
+### Missing observations in the long test
+
+Before the full run, the 24-month minimum was applied to each portfolio in each era. A missing or constant excess-return series cannot pass. Its discovery p-value is recorded as 1 when it is ineligible. The bootstrap keeps calendar gaps in place, normalizes by each series' observed count and excludes invalid columns from the family maximum. Delivery averages use only valid observations within each window. A window with no observations produces no signal. Periods before delivery data existed cannot establish a positive stress result for that idea.

@@ -64,6 +64,34 @@ class Engine(unittest.TestCase):
         d2 = c.copy(); d2[1400:] *= 3; a, b = Data(mk(c), "cpu", torch.float64), Data(mk(d2), "cpu", torch.float64)
         for k, (f, _, _) in SIGNALS.items(): x, y = f(a)[1399], f(b)[1399]; self.assertTrue(torch.allclose(x, y, equal_nan=True, rtol=1e-6), k); self.assertTrue(torch.isfinite(x).any(), k)
 
+    def test_missing_columns_cannot_change_the_family_maximum(self):
+        import gpu_test as G
+        x = torch.randn(144, 49, generator=torch.Generator().manual_seed(42), dtype=torch.float64)
+        x[:, 0] = torch.tensor([-1., 1.] * 72)  # exactly zero mean, positive variance
+        x[:30, 1] = torch.nan
+        baseline = G.luck(x, 500)
+        self.assertTrue((baseline > 0).any())
+        for width in (50, 2808):
+            extra = torch.full((144, width - 49), torch.nan, dtype=x.dtype)
+            if width > 50:
+                extra[:, 1] = 0.1
+                extra[:23, 2] = x[:23, 0]
+            p = G.luck(torch.cat([x, extra], 1), 500)
+            torch.testing.assert_close(p[:49], baseline)
+            self.assertTrue((p[49:] == 1).all())
+            self.assertTrue((G.luck(extra, 10) == 1).all())
+
+    def test_delivery_requires_observations(self):
+        from signals import Data, delivery_up
+        d = object.__new__(Data)
+        d.volume = torch.full((252, 3), 100.)
+        d.delivered = torch.full_like(d.volume, torch.nan)
+        d.delivered[:-21, 1:] = 50.
+        d.delivered[-1, 2] = 50.
+        score = delivery_up(d)[-1]
+        self.assertTrue(torch.isnan(score[:2]).all())
+        self.assertAlmostEqual(float(score[2]), 1.)
+
     def test_luck_check_keeps_skill_and_rejects_noise(self):
         import gpu_test as G
         g = torch.Generator().manual_seed(3); x = torch.randn(144, 400, generator=g) * .04; x[:, 0] += .016; p = G.luck(x, 2000); self.assertLess(float(p[0]), .05); self.assertGreater(float(p[1:].min()), .05)
