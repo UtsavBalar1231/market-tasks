@@ -1,0 +1,15 @@
+{
+ "name": "Tight base breakout",
+ "why": "Quiet, narrow range near the high, then a close above it on rising volume",
+ "when": [
+  "close > sma50",
+  "sma50 > sma200",
+  "sma200 > sma200[20]",
+  "close >= 0.9 * max_high252[1]",
+  "max_high15[1] - min_low15[1] <= 4.5 * atr14[1]",
+  "close > max_high15[1]",
+  "volume >= 1.3 * avg_volume20[1]"
+ ],
+ "exit": "close < sma50",
+ "max_days": 40
+}

@@ -1,0 +1,15 @@
+name: Share a strategy
+description: Propose a default strategy
+labels: [strategy]
+body:
+  - type: textarea
+    id: json
+    attributes: {label: Strategy file, render: json}
+    validations: {required: true}
+  - type: textarea
+    id: result
+    attributes: {label: Full backtest output, render: text}
+    validations: {required: true}
+  - type: textarea
+    id: why
+    attributes: {label: Why should it work, description: "And what would make it stop working?"}

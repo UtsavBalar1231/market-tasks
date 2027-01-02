@@ -1,0 +1,6 @@
+{
+  "name": "chartmunshi",
+  "owner": {"name": "Utsav Balar", "url": "https://github.com/UtsavBalar1231"},
+  "metadata": {"description": "ChartMunshi: Indian stock market research for AI agents"},
+  "plugins": [{"name": "chartmunshi", "source": "./", "description": "Tested swing and long-term screens, filings and results for NSE stocks, in a 30-second email with charts. Research only."}]
+}

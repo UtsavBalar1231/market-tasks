@@ -1,0 +1,17 @@
+{
+ "name": "Dip in a strong stock",
+ "why": "A market leader dips to its 20 or 50-day average, then turns up",
+ "when": [
+  "close > sma50",
+  "sma50 > sma200",
+  "sma200 > sma200[20]",
+  "strength_rank >= 70",
+  "min(abs(min_low3 - sma20), abs(min_low3 - sma50)) <= 0.5 * atr14",
+  "close > high[1]",
+  "close > open",
+  "close >= 0.85 * max_high252[1]"
+ ],
+ "first_day_only": true,
+ "exit": "close < sma50",
+ "max_days": 30
+}

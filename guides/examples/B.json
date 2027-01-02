@@ -1,0 +1,230 @@
+{
+ "task": "B",
+ "date": "2027-01-01",
+ "time": "19:40",
+ "subject": "[Stock Picks] Evening scan, 01 Jan 2027: one small buy",
+ "verdict": {
+  "text": "One small buy tonight",
+  "tone": "good"
+ },
+ "why": "The market is weak, so it is half size. Made-up companies, real format.",
+ "tiles": [
+  {
+   "label": "Midcaps",
+   "value": "Risk-off",
+   "note": "37% above 200-day",
+   "tone": "bad"
+  },
+  {
+   "label": "Smallcaps",
+   "value": "Risk-off",
+   "note": "37% above 200-day",
+   "tone": "bad"
+  },
+  {
+   "label": "Foreign money",
+   "value": "+6,469 cr",
+   "note": "bought this week",
+   "tone": "good"
+  },
+  {
+   "label": "Fear index",
+   "value": "13.3",
+   "note": "calm",
+   "tone": "flat"
+  }
+ ],
+ "moves": [
+  {
+   "symbol": "EXAMPLECO",
+   "action": "BUY",
+   "line": "Near ₹500, not above ₹515. Stop ₹455. Use 4% of capital.",
+   "tone": "good"
+  },
+  {
+   "symbol": "DEMOLTD",
+   "action": "HOLD",
+   "line": "Up 1.2R. Move the stop to ₹210.",
+   "tone": "info"
+  }
+ ],
+ "charts": [
+  {
+   "file": "trend.png",
+   "title": "Midcaps slipped just under their 200-day average"
+  }
+ ],
+ "near": [
+  {
+   "symbol": "SAMPLEIND",
+   "price": 98.0,
+   "trigger": 100.0,
+   "note": "On 5 lakh shares."
+  }
+ ],
+ "know": [
+  {
+   "title": "Most trades lose, a few big ones pay",
+   "line": "In ten years of tests these strategies won about one trade in three."
+  }
+ ],
+ "next": [
+  {
+   "date": "Tue 5 Jan",
+   "text": "Nifty weekly expiry"
+  }
+ ],
+ "steps": [
+  {
+   "name": "Look back",
+   "status": "ok"
+  },
+  {
+   "name": "Market and regime",
+   "status": "ok"
+  },
+  {
+   "name": "Run every strategy",
+   "status": "ok"
+  },
+  {
+   "name": "Shortlist",
+   "status": "ok"
+  },
+  {
+   "name": "Charts",
+   "status": "ok"
+  },
+  {
+   "name": "Business",
+   "status": "ok"
+  },
+  {
+   "name": "Open calls",
+   "status": "ok"
+  },
+  {
+   "name": "New calls and watchlist",
+   "status": "ok"
+  },
+  {
+   "name": "Cross-check and send",
+   "status": "ok"
+  }
+ ],
+ "report": [
+  {
+   "type": "section",
+   "title": "Market"
+  },
+  {
+   "type": "market"
+  },
+  {
+   "type": "section",
+   "title": "New calls"
+  },
+  {
+   "type": "stock",
+   "symbol": "EXAMPLECO",
+   "name": "Example Company",
+   "bucket": "Smallcap",
+   "action": "BUY",
+   "tone": "good",
+   "close": "500.00",
+   "levels": {
+    "entry": "500",
+    "stop": "455",
+    "t1": "590",
+    "size": "4"
+   },
+   "chart_view": "supports",
+   "business_view": "supports",
+   "rows": [
+    [
+     "Strategy",
+     "Breakout. Leave when it closes under its 50-day average, or after 40 sessions."
+    ],
+    [
+     "Chart",
+     "New high on 1.8× volume from a six-week base."
+    ],
+    [
+     "Business",
+     "Sales up 22%, profit up 30%, no pledge. P/E 28 against a 5-year median of 33."
+    ],
+    [
+     "Risks",
+     "Results in 3 weeks; one customer is 30% of sales."
+    ]
+   ]
+  },
+  {
+   "type": "table",
+   "head": [
+    "Strategy",
+    "Trades",
+    "Won",
+    "Average",
+    "Random"
+   ],
+   "num": [
+    1,
+    2,
+    3,
+    4
+   ],
+   "rows": [
+    [
+     "Breakout",
+     "4,127",
+     "36%",
+     "+1.9%",
+     "+1.1%"
+    ],
+    [
+     "Tight base",
+     "5,598",
+     "34%",
+     "+1.6%",
+     "+0.9%"
+    ],
+    [
+     "Momentum leader",
+     "2,999",
+     "34%",
+     "+1.9%",
+     "+0.8%"
+    ],
+    [
+     "Dip",
+     "6,051",
+     "35%",
+     "+1.1%",
+     "+0.6%"
+    ],
+    [
+     "Results gap",
+     "684",
+     "36%",
+     "+1.3%",
+     "+1.1%"
+    ]
+   ]
+  }
+ ],
+ "sources": [
+  [
+   "NSE daily files, 1 Jan",
+   "https://www.nseindia.com/all-reports"
+  ],
+  [
+   "5paisa FII/DII",
+   "https://www.5paisa.com/share-market-today/fii-dii-data"
+  ]
+ ],
+ "machine": {
+  "LEDGER": "SYMBOL | bucket | strategy | date called | entry | stop | 2R | size % | status\nEXAMPLECO | Smallcap | breakout | 2027-01-01 | 500 | 455 | 590 | 4 | pending\nDEMOLTD | Midcap | leader | 2026-12-10 | 200 | 210 | 236 | 5 | open",
+  "CANDLES": "none"
+ }
+}

@@ -1,0 +1,15 @@
+{
+ "name": "Breakout to a new high",
+ "why": "New 52-week closing high on 1.5× volume, in an uptrend",
+ "when": [
+  "close > sma50",
+  "sma50 > sma200",
+  "sma200 > sma200[20]",
+  "close > max_close252[1]",
+  "close[1] <= max_close252[2]",
+  "volume >= 1.5 * avg_volume20[1]",
+  "close - sma50 <= 5 * atr14"
+ ],
+ "exit": "close < sma50",
+ "max_days": 40
+}

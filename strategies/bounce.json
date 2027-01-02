@@ -1,0 +1,13 @@
+{
+ "name": "Oversold bounce",
+ "why": "Sharp 2-day fall in a stock still above its 200-day average; sell the bounce within 7 days",
+ "when": [
+  "close > sma200",
+  "sma50 > sma200",
+  "rsi2 <= 5"
+ ],
+ "first_day_only": true,
+ "exit": "close > sma5",
+ "exit_from_day": 1,
+ "max_days": 7
+}

@@ -1,0 +1,13 @@
+{
+ "name": "Strong results or news gap",
+ "why": "Opens up 4% or more on 3× volume and holds the gain",
+ "when": [
+  "open >= 1.04 * close[1]",
+  "close >= 0.995 * open",
+  "volume >= 3 * avg_volume20[1]",
+  "close > sma50"
+ ],
+ "exit": "close < sma50",
+ "max_days": 40,
+ "confirm": "Trade it only if a filing shows strong results or a material order that day"
+}

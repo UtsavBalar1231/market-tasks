@@ -1,0 +1,14 @@
+{
+ "name": "Momentum leader",
+ "why": "Top tenth of its group on 6 and 12-month strength, within 10% of its high",
+ "when": [
+  "close > sma50",
+  "sma50 > sma200",
+  "sma200 > sma200[20]",
+  "momentum_rank >= 90",
+  "close >= 0.9 * max_high252[1]"
+ ],
+ "first_day_only": true,
+ "exit": "close < sma50",
+ "max_days": 40
+}

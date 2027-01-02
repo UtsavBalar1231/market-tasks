@@ -1,0 +1,10 @@
+{
+  "name": "chartmunshi",
+  "version": "1.0.0",
+  "description": "Indian stock market research on a schedule: tested swing and long-term screens, filings and results, in a 30-second email with charts. Research only, never places orders.",
+  "author": {"name": "Utsav Balar", "url": "https://github.com/UtsavBalar1231"},
+  "repository": "https://github.com/UtsavBalar1231/chartmunshi",
+  "license": "MIT",
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json"
+}
