@@ -145,53 +145,16 @@ On made-up prices for 2,200 stocks, `gpu_test.py` passed 24 of 2,808 settings wh
 
 Before the full run, the 24-month minimum was applied to each portfolio in each era. A missing or constant excess-return series cannot pass. Its discovery p-value is recorded as 1 when it is ineligible. The bootstrap keeps calendar gaps in place, normalizes by each series' observed count and excludes invalid columns from the family maximum. Delivery averages use only valid observations within each window. A window with no observations produces no signal. Periods before delivery data existed cannot establish a positive stress result for that idea.
 
-### Protocol amendment, 2 January 2027, before the full history run
+### Changes before the full run, 2 January 2027
 
-* Require valid delivered shares on at least 80% of **each** trailing
-  window (17 of 21 sessions and 202 of 252). A measured zero counts.
-  Missing files, invalid quantities and non-trading days do not. This is a
-  conservative coverage choice, not an empirically optimized cutoff.
-* Keep unresolved jumps at their observed prices. Quarantine the study
-  for manual review until the corporate action checks above are complete.
-  A statistical pass alone never authorizes changing a strategy label.
-* Compare the preselected top-500, 20-stock, one-month, no-overlay
-  `mom_12_1` return minus its group with IIMA WML on matching months.
-  A next-open to next-open long-only excess return after costs differs from
-  the published long-short factor. Check the overlap, timing and sign before
-  interpreting any disagreement. Do not select the variant by correlation.
+- Delivery needs at least 17 of 21 recent sessions and 202 of 252 over the year. A measured zero counts. Missing files and impossible quantities don't.
+- Leave unexplained jumps at their observed prices for review. Check `coverage.csv` for rejected sessions and valid delivery counts.
+- Rank at month end, breaking ties by symbol. If a pick has no valid next open, leave that cohort out. Don't replace it with the next stock. Existing holdings still take the delisting loss.
+- Compare `mom_12_1` in the top 500, 20 stocks, held one month without an overlay, against WML on matching months. Our return is long-only, after costs and relative to its group. WML is long-short.
+- The daily benchmark is IIMA MF + RF. See `archive/benchmark.json` for its dates. Dividend treatment is unverified. The monthly report lists months that used the default cash rate.
 
-The builder spools daily observations to a temporary file and writes
-`coverage.csv` with source counts, valid delivery quantities and rejected
-sessions. Compare these dates with the exchange calendar. Keep raw files
-and the inventory from `check_inputs.py` private. Export into a fresh
-archive. Its `benchmark.json` identifies `daily/iima market.csv` as the
-compounded IIMA MF + RF proxy and records dates and dividend uncertainty.
-No daily return is assumed for a missing factor observation.
+### Why no strategy can pass yet
 
-The monthly report shows actual proxy coverage and dates using the default
-cash return. The results CSV includes observed excess-return months per
-era. Equal signal and turnover scores use stable ordering by panel column
-(sorted symbol) on CPU and GPU. This removes device-dependent tie breaks.
-Bootstrap draws can differ between devices, so compare deterministic
-signals and portfolio returns separately from Monte Carlo p-values.
+With independent noise and staggered gaps, 22 of 200 families had an adjusted p-value below .05. That's 11% at a nominal 5% cutoff. Run `python research/calibrate.py` to repeat it with 144 months, 50 series and 1,000 draws. This checks discovery alone. It doesn't measure the error rate of the full study.
 
-
-### Calibration warning
-
-Run `python research/calibrate.py --trials 200 --width 50 --draws 1000 --seed 7`.
-With 144 months of independent simulated noise and staggered gaps,
-22 of 200 families had at least one adjusted p-value below 0.05 (11%,
-Monte Carlo standard error 2.21 percentage points). This measures the
-discovery test only, with 50 columns. It does not estimate the error rate
-of the complete 2,808-portfolio study or all four criteria combined.
-
-The CSV retains `statistical_pass` for the original four checks.
-Both `passed` and `promotion_eligible` stay false for every row.
-Review the bootstrap calibration under realistic serial dependence and
-missingness, then check actions and delisting sensitivity before any
-proposal to lift this block.
-
-Rank using only month-end information. If a selected stock has no finite,
-positive next open, the cohort is incomplete and receives no return. Do
-not substitute a lower-ranked stock with hindsight. Existing holdings
-still use their terminal marks, including a full loss at `--delist 1`.
+Read `statistical_pass` for the four original checks. Both `passed` and `promotion_eligible` stay false until the calibration, data and sensitivity checks are reviewed.

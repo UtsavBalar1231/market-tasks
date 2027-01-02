@@ -157,7 +157,8 @@ def volatility_weight(r):
     return torch.nan_to_num(.05 / sd, nan=1.).clamp(max=1)
 
 
-def main(root, device, draws, delist):
+def main(root, device, draws, delist, out=None):
+    out = out or root
     t0 = time.time()
     if not 0 <= delist <= 1 or draws < 1:
         raise ValueError("Require a delisting fraction in [0, 1] and positive draws")
@@ -217,8 +218,8 @@ def main(root, device, draws, delist):
             if e in S: c, fall = yearly(V[w, n]); row.update({f"{e}_year": round(c, 1), f"{e}_fall": round(fall, 1), f"{e}_ahead": round(float(S[e][0][n]) * 1200, 1), f"{e}_t": round(float(S[e][1][n]), 1)})
         rows.append(row)
     rows.sort(key=lambda r: (not r["statistical_pass"], r["luck_p"], -r.get("confirm_t", 0)))
-    with open(os.path.join(root, "results.csv"), "w", newline="", encoding="utf-8") as fh: w = csv.DictWriter(fh, rows[0]); w.writeheader(); w.writerows(rows)
-    report(root, rows, bench, era, draws, label, fallback, check, delist); print(f"{len(rows)} portfolios, {sum(r['statistical_pass'] for r in rows)} statistical passes, promotion disabled, {time.time() - t0:.0f} s on {device}. See results.md")
+    with open(os.path.join(out, "results.csv"), "w", newline="", encoding="utf-8") as fh: w = csv.DictWriter(fh, rows[0]); w.writeheader(); w.writerows(rows)
+    report(out, rows, bench, era, draws, label, fallback, check, delist); print(f"{len(rows)} portfolios, {sum(r['statistical_pass'] for r in rows)} statistical passes, promotion disabled, {time.time() - t0:.0f} s on {device}. See results.md")
     return rows
 
 
