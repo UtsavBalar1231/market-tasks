@@ -13,6 +13,7 @@ All from public pages, without a login.
 
 Each block prints its source and date. "n/a" means the source had nothing or did not answer; it never means zero.
 """
+import hashlib, math
 import csv, datetime as dt, html, io, json, os, re, statistics, subprocess, sys, time, urllib.error, urllib.parse, urllib.request, zipfile
 
 import config, runlog
@@ -73,7 +74,8 @@ def latest(make, raw=False, back=8):
 
 def num(x):
     try:
-        return float(re.sub(r"[,%₹\s]", "", str(x)))
+        value = float(re.sub(r"[,%₹\s]", "", str(x)))
+        return value if math.isfinite(value) else None
     except ValueError:
         return None
 
@@ -283,7 +285,7 @@ def table(page, sec):
     t = re.search(r'<table class="data-table.*?</table>', part, re.S)
     if not t:
         return [], {}
-    head = [text(x) for x in re.findall(r"<th[^>]*>(.*?)</th>", t[0], re.S)][1:]
+    head = [text(x) for x in re.findall(r"<th\b[^>]*>(.*?)</th>", t[0], re.S)][1:]
     rows = {}
     for tr in re.findall(r"<tr[^>]*>(.*?)</tr>", t[0][t[0].find("<tbody"):], re.S):
         td = [text(x) for x in re.findall(r"<td[^>]*>(.*?)</td>", tr, re.S)]
@@ -309,7 +311,7 @@ def peers(page, me):
     if not t:
         return
     trs = re.findall(r"<tr[^>]*>(.*?)</tr>", t[0], re.S)
-    head = [text(x) for x in re.findall(r"<th[^>]*>(.*?)</th>", t[0], re.S)]
+    head = [text(x) for x in re.findall(r"<th\b[^>]*>(.*?)</th>", t[0], re.S)]
     head = head[:len(re.findall(r"<td", next((x for x in trs if "<td" in x), "")))]
     print("  Same industry on Screener, largest first: " + " | ".join(head[1:]))
     n = 0
@@ -321,21 +323,138 @@ def peers(page, me):
 
 
 METRICS = {}
-NUMBERS = {"sales3": "3-year sales growth, % a year", "sales5": "same over 5 years", "eps3": "3-year growth in earnings per share, % a year", "eps5": "same over 5 years", "sales_yoy": "sales growth on last year, mean of the last 2 quarters, %", "profit_yoy": "same for net profit",
-           "profit_yoy_low": "the weaker of those 2 quarters", "margin_change": "operating margin of the last 2 quarters minus the same quarters a year ago, points", "roce": "latest return on capital, % (return on equity for lenders)", "roce5": "5-year mean", "roce5_low": "lowest of the 5 years",
-           "roce_recovery": "latest minus the lowest year", "cash": "3-year operating cash flow divided by net profit", "debt_equity": "debt divided by equity", "debt_change": "growth in debt over the last year, %", "pe": "P/E", "pe_vs_own": "P/E divided by its own 5-year median", "peg": "P/E divided by the lower of 3 and 5-year growth in earnings per share", "market_cap": "₹ crore"}
+NUMBERS = {"sales3": "3-year sales growth, % a year", "sales5": "same over 5 years", "eps3": "3-year growth in earnings per share, % a year", "eps5": "same over 5 years", "sales_yoy": "latest quarter sales growth on the same quarter last year, %", "profit_yoy": "same for net profit",
+           "profit_yoy_low": "the weaker of the last two quarterly profit growth rates", "margin_change": "operating margin of the last 2 quarters minus the same quarters a year ago, points", "roce": "latest return on capital, % (return on equity for lenders)", "roce5": "5-year mean", "roce5_low": "lowest of the 5 years",
+           "roce_recovery": "latest minus the lowest of five consecutive years", "cash": "3-year operating cash flow divided by net profit", "debt_equity": "debt divided by equity", "debt_change": "growth in debt over the last year, %", "pe": "P/E", "pe_vs_own": "P/E divided by its own 5-year median", "peg": "P/E divided by the lower of 3 and 5-year EPS growth, both at least 10%, six positive years, non-lenders only", "market_cap": "₹ crore"}
+
+
+BANK = {"gnpa": "gross non-performing assets, %", "nnpa": "net non-performing assets, %",
+        "credit_cost": "annualised credit cost, %", "capital_ratio": "capital adequacy ratio, %"}
+NUMBERS.update(BANK)
+
+
+def aligned(columns, values, anchor, count, step=12):
+    """A fixed fiscal calendar. Do not slide observations over gaps or TTM."""
+    missing = [None] * count
+    if not anchor or len(columns) != len(values) or len(set(columns)) != len(columns):
+        return missing
+    try:
+        end = dt.datetime.strptime(anchor, "%b %Y")
+    except ValueError:
+        return missing
+    if (end.year, end.month) > (NOW.year, NOW.month):
+        return missing
+    cells = dict(zip(columns, values))
+    result = []
+    for offset in reversed(range(count)):
+        year, month = divmod(end.year * 12 + end.month - 1 - step * offset, 12)
+        result.append(cells.get(dt.date(year, month + 1, 1).strftime("%b %Y")))
+    return result
+
+
+def conversion(ocf, profit):
+    if min(len(ocf), len(profit)) < 3 or None in ocf[-3:] + profit[-3:]:
+        return None
+    total = sum(profit[-3:])
+    return sum(ocf[-3:]) / total if total > 0 else None
+
+
+def valuation(ds, today):
+    """Never carry a past positive P/E through a loss or a missing latest print."""
+    ds = sorted(((d, v) for d, v in ds if d <= today), key=lambda row: row[0])
+    if not ds or not ds[-1][1] or ds[-1][1] < 0 or (today - ds[-1][0]).days > 7:
+        return None, {}
+    if len(ds) > 1 and ds[-1][0] == ds[-2][0]:
+        return None, {}
+    end, current = ds[-1]
+    history = {}
+    for years in (5, 10):
+        part = [(d, x) for d, x in ds if d >= end - dt.timedelta(days=365 * years) and x and x > 0]
+        if len(part) >= 20:
+            xs = [x for _, x in part]
+            history[years] = (statistics.median(xs), sum(x < current for x in xs) / len(xs) * 100,
+                              (end - part[0][0]).days / 365)
+    return current, history
+
+
+def fiscal_month(date):
+    return date.year * 12 + date.month
+
+
+def filing_review(symbol, basis, quarter, year, snapshot, now):
+    """Match a locally reviewed revision to these exact statements as of this run."""
+    match = dict(symbol=symbol, basis=basis, quarter=quarter, year=year)
+    result = dict(**match, snapshot=snapshot, filed_at=None, revision=None, url=None)
+    try:
+        quarter_month, year_month = (fiscal_month(dt.datetime.strptime(label, "%b %Y"))
+                                     for label in (quarter, year))
+        if quarter_month - year_month not in (0, 3, 6, 9):
+            return result
+        if not 1 <= fiscal_month(now.astimezone(IST)) - quarter_month <= 6:
+            return result
+    except (TypeError, ValueError):
+        return result
+    try:
+        with open(config.home("filings.json"), encoding="utf-8") as f:
+            rows = json.load(f)
+    except FileNotFoundError:
+        return result
+    except (OSError, ValueError):
+        rows = None
+    if not isinstance(rows, list):
+        runlog.problem("Cannot read the filings.json review list", key="filings-invalid")
+        return result
+    latest = None
+    for row in rows:
+        if not isinstance(row, dict) or any(row.get(k) != v for k, v in match.items()):
+            continue
+        try:
+            stamp = dt.datetime.fromisoformat(row["filed_at"].replace("Z", "+00:00"))
+            if stamp.tzinfo is None or fiscal_month(stamp.astimezone(IST)) <= quarter_month:
+                return result
+            if stamp > now:
+                continue
+        except (AttributeError, ValueError, TypeError, KeyError):
+            return result
+        if latest is None or stamp > latest[0]:
+            latest = stamp, row
+        elif stamp == latest[0] and row != latest[1]:
+            latest = stamp, {}  # conflicting revisions cannot be resolved by file order
+    if latest:
+        _, row = latest
+        if (row.get("snapshot") == snapshot and re.fullmatch(r"https://[^/\s]+/\S+", str(row.get("url", "")))
+                and isinstance(row.get("revision"), str) and row["revision"].strip()):
+            result.update({k: row[k] for k in ("filed_at", "revision", "url")})
+            result.update({k: num(row.get(k)) for k in BANK})
+    return result
 
 
 def numbers(M):
-    """The figures a long-term screen can test, from what fund() collected. None = not known."""
+    """The figures a long-term screen can test. Missing observations stay unknown."""
     def mean(xs):
-        xs = [x for x in xs if x is not None]
-        return sum(xs) / len(xs) if xs else None
-    roce = [x for x in M["roce"] if x is not None]; growth = min((x for x in (M["eps3"], M["eps5"]) if x is not None), default=None); opm = M["opm"]; now, old = (mean(opm[-2:]), mean(opm[-6:-4])) if len(opm) >= 6 else (None, None)
-    both = None not in M["pat_yoy"]
-    return {"sales3": M["sales3"], "sales5": M["sales5"], "eps3": M["eps3"], "eps5": M["eps5"], "sales_yoy": mean(M["sales_yoy"]), "profit_yoy": mean(M["pat_yoy"]), "profit_yoy_low": min(M["pat_yoy"]) if both else None,
-            "margin_change": now - old if now is not None and old is not None else None, "roce": roce[-1] if roce else None, "roce5": mean(roce[-5:]) if len(roce) >= 5 else None, "roce5_low": min(roce[-5:]) if len(roce) >= 5 else None, "roce_recovery": roce[-1] - min(roce) if roce else None,
-            "cash": M["cash"], "debt_equity": M["de"], "debt_change": M["debt_up"] * 100 if M["debt_up"] is not None else None, "pe": M["pe"], "pe_vs_own": M["pe"] / M["pe5"] if M["pe"] and M["pe5"] else None, "peg": M["pe"] / growth if M["pe"] and growth and growth > 0 else None, "market_cap": M.get("mcap")}
+        return sum(xs) / len(xs) if xs and None not in xs else None
+
+    def latest(xs):
+        return xs[-1] if xs else None
+
+    roce, pat, opm = M["roce"], M["pat_yoy"], M["opm"]
+    five = roce[-5:] if len(roce) >= 5 and None not in roce[-5:] else []
+    now, old = (mean(opm[-2:]), mean(opm[-6:-4])) if len(opm) >= 6 else (None, None)
+    lender = M.get("lender", False)
+    pe = M["pe"] if M["pe"] and M["pe"] > 0 else None
+    growth = min(M["eps3"], M["eps5"]) if None not in (M["eps3"], M["eps5"]) else None
+    peg = pe / growth if not lender and pe and growth and growth >= 10 and M.get("clean_eps") else None
+    return {"sales3": M["sales3"], "sales5": M["sales5"], "eps3": M["eps3"], "eps5": M["eps5"],
+            "sales_yoy": latest(M["sales_yoy"]), "profit_yoy": latest(pat),
+            "profit_yoy_low": min(pat[-2:]) if len(pat) >= 2 and None not in pat[-2:] else None,
+            "margin_change": now - old if now is not None and old is not None and not lender else None,
+            "roce": latest(roce), "roce5": mean(five), "roce5_low": min(five) if five else None,
+            "roce_recovery": roce[-1] - min(five) if five else None,
+            "cash": None if lender else M["cash"], "debt_equity": None if lender else M["de"],
+            "debt_change": M["debt_up"] * 100 if not lender and M["debt_up"] is not None else None,
+            "pe": pe, "pe_vs_own": pe / M["pe5"] if pe and M["pe5"] and M["pe5"] > 0 else None,
+            "peg": peg, "market_cap": M.get("mcap"),
+            **{k: M.get("filing", {}).get(k) if lender else None for k in BANK}}
 
 
 def number_test(rule, have):
@@ -349,6 +468,15 @@ def number_test(rule, have):
     return any([one(r) for r in rule.split(" or ")])
 
 
+def review_gaps(M):
+    gaps = []
+    if not M["filing"]["url"]:
+        gaps.append("unverified filing date or revision")
+    if M["lender"]:
+        gaps.extend(k for k in BANK if M["filing"].get(k) is None)
+    return gaps
+
+
 def score(screen, M):
     """(passed, tests, [missed]) of a screen's number tests for one company. Cash flow and debt tests are left out for lenders."""
     have = numbers(M); t = [(x["label"], number_test(x["rule"], have)) for x in screen.get("numbers", []) if not (M["lender"] and x.get("skip_lenders"))]
@@ -359,28 +487,44 @@ def fund(names):
     import strategies
     cat = strategies.catalogue("screens"); screens = {k: cat[k] for k in strategies.chosen(cat, strategies.saved(cat), "long_term")}
     for sym in names:
-        sym = sym.upper(); kind, page, cols = "consolidated", None, []
+        sym = sym.upper(); METRICS.pop(sym, None)
+        kind = None
         for path, k in ((f"/company/{urllib.parse.quote(sym)}/consolidated/", "consolidated"), (f"/company/{urllib.parse.quote(sym)}/", "standalone")):
             page = get(SCR + path)
             cols, q = table(page or "", "quarters")
             priced = re.search(r'Market Cap\s*</span>\s*<span class="nowrap value">.*?<span class="number">\s*[\d,.]+', page or "", re.S)
             if priced and cols and any(any(num(x) is not None for x in r) for r in q.values()):
                 kind = k; break
-        if not page or not cols:
+        if not kind:
             print(f"\n{sym}: Screener page n/a (check the symbol)"); runlog.problem(f"Screener had no usable page for {sym}", key="screener-page-missing"); continue
         top = {text(a): text(b) for a, b in re.findall(r'<span class="name">(.*?)</span>\s*<span class="nowrap value">(.*?)</span>\s*</li>', page, re.S)}
-        print(f"\n===== {sym} [{SCR}/company/{sym}/, {kind}, ₹ crore] =====\n  " + "; ".join(f"{k} {v}" for k, v in top.items()))
+        print(f"\n===== {sym} [{SCR}{path}, {kind}, ₹ crore] =====\n  " + "; ".join(f"{k} {v}" for k, v in top.items()))
         print("  Quarters: " + ", ".join(cols[-8:]))
         for k, v in q.items():
             if k not in ("Raw PDF",):
                 print(f"    {k}: " + ", ".join(v[-8:]))
-        sales, pat = pick(q, "Sales", "Revenue"), pick(q, "Net Profit")
-        yoy = lambda xs: ", ".join("n/a" if len(xs) < i + 5 or not xs[-1 - i] or not xs[-5 - i] or xs[-5 - i] <= 0 else f"{(xs[-1 - i] / xs[-5 - i] - 1) * 100:+.0f}%" for i in range(3, -1, -1))
+        quarterly = lambda *names: aligned(cols, pick(q, *names), cols[-1], 8, 3)
+        sales, pat = quarterly("Sales", "Revenue"), quarterly("Net Profit")
+        def yy(xs, i):
+            latest, base = xs[-1 - i], xs[-5 - i]
+            return (latest / base - 1) * 100 if latest is not None and base and base > 0 else None
+
+        def yoy(xs):
+            return ", ".join("n/a" if (change := yy(xs, i)) is None else f"{change:+.0f}%" for i in range(3, -1, -1))
+
         print(f"  YoY, last 4 quarters (oldest first): sales {yoy(sales)}; net profit {yoy(pat)}")
-        pc, p = table(page, "profit-loss"); _, b = table(page, "balance-sheet"); _, c = table(page, "cash-flow"); rc, r = table(page, "ratios")
-        ttm = bool(pc) and pc[-1].startswith("TTM")
-        lender = any("Financing" in k for k in q)
-        ann = lambda *n: (lambda xs: xs[:-1] if ttm else xs)(pick(p, *n))
+        pc, p = table(page, "profit-loss"); bc, b = table(page, "balance-sheet"); cc, c = table(page, "cash-flow"); rc, r = table(page, "ratios")
+        years = [v for v in pc if not v.startswith("TTM")]
+        year = years[-1] if years else None
+        lender = any("Financing" in k or "NPA" in k for k in (*q, *p, *r))
+        snapshot = hashlib.sha256(json.dumps([cols, q, pc, p, bc, b, cc, c, rc, r], sort_keys=True).encode()).hexdigest()
+        filing = filing_review(sym, kind, cols[-1], year, snapshot, NOW)
+        print(f"  Statements {year or 'n/a'} and {cols[-1]} as seen {NOW.isoformat()}. Snapshot {snapshot}")
+        print(f"  Filing {filing['filed_at']}, revision {filing['revision']} {filing['url']}" if filing["url"]
+              else "  Filing time and revision unknown. Verify the latest filing before using these figures.")
+        if lender:
+            print("  Lender review: " + ", ".join(f"{name} {s(filing.get(key))}" for key, name in BANK.items()))
+        ann = lambda *names: aligned(pc, pick(p, *names), year, 11)
         S, N, E, I = ann("Sales", "Revenue"), ann("Net Profit"), ann("EPS in Rs"), ann("Interest")
         print("  Years: " + ", ".join(pc[-7:]))
         for k in ("Sales", "Revenue", "OPM %", "Financing Margin %", "Other Income", "Interest", "Net Profit", "EPS in Rs"):
@@ -388,15 +532,18 @@ def fund(names):
                 print(f"    {k}: " + ", ".join(p[k][-7:]))
         for lab, xs in (("Sales", S), ("Net profit", N), ("EPS", E)):
             print(f"  {lab} CAGR: " + ", ".join(f"{n}y {s(cagr(xs, n))}%" if cagr(xs, n) is not None else f"{n}y n/a" for n in (3, 5, 10)))
-        ocf = pick(c, "Cash from Operating Activity")
-        n3 = sum(x or 0 for x in N[-3:])
-        if len(ocf) >= 3 and n3 > 0 and not lender:
-            print(f"  Operating cash flow ÷ net profit, 3 years: {sum(x or 0 for x in ocf[-3:]) / n3:.2f} (cash flow {', '.join(s(x, 0) for x in ocf[-3:])})")
-        eq, res, debt = pick(b, "Equity Capital"), pick(b, "Reserves"), pick(b, "Borrowings", "Borrowing")
-        if not lender and eq and res and debt and debt[-1] is not None and (eq[-1] or 0) + (res[-1] or 0) > 0:
-            print(f"  Debt ÷ equity {debt[-1] / ((eq[-1] or 0) + (res[-1] or 0)):.2f} (borrowings {', '.join(s(x, 0) for x in debt[-3:])})")
+        ocf = aligned(cc, pick(c, "Cash from Operating Activity"), year, 3)
+        cash = None if lender else conversion(ocf, N)
+        balance = lambda *names: aligned(bc, pick(b, *names), year, 3)
+        eq, res, debt = balance("Equity Capital"), balance("Reserves"), balance("Borrowings", "Borrowing")
+        de = None
+        if not lender:
+            print(f"  Operating cash flow ÷ net profit, 3 years: {s(cash, 2)} (cash flow {', '.join(s(x, 0) for x in ocf)})")
+            if None not in (eq[-1], res[-1], debt[-1]) and eq[-1] + res[-1] > 0:
+                de = debt[-1] / (eq[-1] + res[-1])
+            print(f"  Debt ÷ equity {s(de, 2)} (borrowings {', '.join(s(x, 0) for x in debt)})")
         pbt = ann("Profit before tax")
-        if I and pbt and I[-1] and not lender:
+        if pbt[-1] is not None and I[-1] and not lender:
             print(f"  Interest cover, last full year: {(pbt[-1] + I[-1]) / I[-1]:.1f}×")
         for k, v in r.items():
             print(f"  {k} ({', '.join(rc[-5:])}): " + ", ".join(v[-5:]))
@@ -411,32 +558,30 @@ def fund(names):
                 ds = [(dt.date.fromisoformat(a), num(b)) for a, b in next(x for x in json.loads(j)["datasets"] if x["metric"] == "Price to Earning")["values"]]
             except (TypeError, ValueError, KeyError, StopIteration):
                 ds = []
-            for yrs in (5, 10) if ds else ():
-                part = [x for x in ds if x[0] >= ds[-1][0] - dt.timedelta(days=365 * yrs)]; xs = [v for _, v in part if v and v > 0]
-                if len(xs) >= 20:
-                    pe_now = xs[-1]; pe[yrs] = (statistics.median(xs), sum(x < xs[-1] for x in xs) / len(xs) * 100, (part[-1][0] - part[0][0]).days / 365)
+            pe_now, pe = valuation(ds, NOW.date())
+            if ds:
+                print(f"  Latest P/E observation through today: {max((d for d, _ in ds if d <= NOW.date()), default='n/a')}, usable P/E {s(pe_now)}")
         for yrs, (med, rank, span) in pe.items():
             if yrs == 5 or span > 5.5:
                 print(f"  P/E {pe_now:.1f} against its {min(yrs, span):.0f}-year median {med:.1f} (higher than {rank:.0f}% of that period)")
         if not pe:
             print("  P/E history: n/a"); runlog.problem(f"No P/E history on Screener for {sym}", key="pe-history-missing")
-        g = cagr(E, 3)
-        clean = len(E) > 3 and all(x and x > 0 for x in E[-4:])
-        if g is not None and g >= 10 and clean and pe_now:
-            print(f"  PEG {pe_now / g:.2f} (P/E {pe_now:.1f} ÷ 3-year EPS growth {g:.1f}%)" + ("; skip it for a lender" if lender else ""))
-            g5 = cagr(E, 5)
-            if g5 is not None and g5 < g / 2:
-                print(f"  NOTE the base year was weak: 5-year EPS growth is only {g5:.1f}%, so this PEG flatters the stock. Judge it on 5-year growth or guidance")
-        else:
-            print("  PEG: not meaningful (3-year EPS growth below 10%, a loss year, or no P/E)")
-        opm = [num(x) for x in q.get("OPM %", q.get("Financing Margin %", []))]
-        yy = lambda xs, i: (xs[-1 - i] / xs[-5 - i] - 1) * 100 if len(xs) > i + 4 and xs[-1 - i] is not None and xs[-5 - i] and xs[-5 - i] > 0 else None
+        opm = quarterly("OPM %")
         M = METRICS[sym] = {"lender": lender, "sales3": cagr(S, 3), "sales5": cagr(S, 5), "eps3": cagr(E, 3), "eps5": cagr(E, 5), "sales_yoy": [yy(sales, 1), yy(sales, 0)], "pat_yoy": [yy(pat, 1), yy(pat, 0)], "opm": opm,
-                            "roce": [num(x) for x in r.get("ROCE %", r.get("ROE %", []))], "cash": sum(x or 0 for x in ocf[-3:]) / n3 if len(ocf) >= 3 and n3 > 0 else None,
-                            "de": debt[-1] / ((eq[-1] or 0) + (res[-1] or 0)) if eq and res and debt and debt[-1] is not None and (eq[-1] or 0) + (res[-1] or 0) > 0 else None,
-                            "debt_up": debt[-1] / debt[-2] - 1 if len(debt) > 1 and debt[-1] is not None and debt[-2] else None, "pe": pe_now, "pe5": pe[5][0] if 5 in pe else None, "mcap": num(re.sub(r"[^\d.]", "", top.get("Market Cap", "")))}
+                            "roce": aligned(rc, pick(r, "ROE %" if lender else "ROCE %"), year, 5),
+                            "cash": cash, "de": de, "debt_up": debt[-1] / debt[-2] - 1 if debt[-1] is not None and debt[-2] else None,
+                            "pe": pe_now, "pe5": pe[5][0] if 5 in pe and pe[5][2] >= 4.5 else None,
+                            "clean_eps": all(x is not None and x > 0 for x in E[-6:]),
+                            "filing": filing, "mcap": num(re.sub(r"[^\d.]", "", top.get("Market Cap", "")))}
+        peg = numbers(M)["peg"]
+        if peg is not None:
+            print(f"  PEG {peg:.2f} (P/E {pe_now:.1f} ÷ lower 3/5-year EPS growth {min(M['eps3'], M['eps5']):.1f}%)")
+        else:
+            print("  PEG: n/a. Requires a non-lender, current positive P/E, six positive EPS years and 3/5-year growth both at least 10%.")
+        if gaps := review_gaps(M):
+            print("  Research only. Review needed: " + ", ".join(gaps))
         for st, (ok, n_, miss) in ((k, score(x, M)) for k, x in screens.items()):
-            print(f"  Long-term fit, {st}: {ok} of {n_}" + (f"; misses {', '.join(miss)}" if miss else "; passes all"))
+            print(f"  Long-term fit, {st}: {ok} of {n_}" + (f"; misses {', '.join(miss)}" if miss else "; passes number tests only"))
         peers(page, sym)
         i = page.find('id="documents"'); docs = page[i:page.find("</section>", i)]
         k = docs.find("concalls flex-column")

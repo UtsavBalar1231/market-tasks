@@ -128,13 +128,13 @@ class Settings(unittest.TestCase):
 
 
 class Prices(unittest.TestCase):
-    def test_demerger_and_missed_split_are_rebased(self):
+    def test_only_listed_demerger_is_rebased(self):
         r = rows([100.0] * 10 + [60.0] * 10)
         with unittest.mock.patch.object(mscan, "demergers", lambda: {"X": [r[10]["d"]]}): self.assertEqual(mscan.fix_jumps("X", r), [])
         self.assertAlmostEqual(r[0]["c"], 60)
         r = rows([100.0] * 10 + [50.0] * 10)
         with unittest.mock.patch.object(mscan, "demergers", dict): self.assertEqual(len(mscan.fix_jumps("X", r)), 1)
-        self.assertAlmostEqual(r[0]["c"], 50)
+        self.assertAlmostEqual(r[0]["c"], 100)
 
     def test_an_ordinary_fall_is_left_alone(self):
         r = rows([100.0] * 10 + [82.0] * 10)

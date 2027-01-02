@@ -6,7 +6,10 @@ Sessions after eod2's last sync are filled from NSE itself, first source that ha
   mcp    NSE's official MCP server, end of day (no delivery)
   live   NSE's official MCP server, live market, after 15:40 IST (last trade, not official close: provisional)
   extra  --extra CSV files (candles the run fetched itself)
-A split or bonus after eod2's last sync is adjusted using NSE corporate actions. Commands:
+A split or bonus after eod2's last sync is adjusted using NSE corporate actions.
+Unknown jumps, ISIN changes and stale or provisional histories are excluded from
+breadth. market.json reports eligibility for 205 sessions (200 DMA and 5 days
+back), source coverage and exclusion reasons. Commands:
 
   python3 mscan.py day                    trading-day check, data freshness, sessions still missing
   python3 mscan.py scan [--extra f.csv]   regime, breadth, sectors, top 20 per bucket, market.json
@@ -22,6 +25,7 @@ A split or bonus after eod2's last sync is adjusted using NSE corporate actions.
 
 --extra CSV columns: symbol,date(YYYY-MM-DD),open,high,low,close,volume[,deliv_qty]
 """
+import math, tempfile
 import csv, functools, io, os, sys, json, time, datetime as dt, urllib.request, urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 
@@ -39,6 +43,7 @@ SECTORS = ["auto", "bank", "financial services", "fmcg", "it", "media", "metal",
            "energy", "infrastructure", "cpse", "pse", "india consumption", "commodities", "capital goods"]
 CACHE = "mscan_cache"
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
+ASOF = dt.datetime.now(IST)  # one cutoff for the entire CLI run
 SPARK = "▁▂▃▄▅▆▇█"
 EXTRA, NOTES = {}, []
 ARC = "https://nsearchives.nseindia.com"
@@ -47,17 +52,39 @@ ARC_UA = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHT
 MCP_URL = {"eod": "https://mcp.nseindia.in/bhavcopy/cm/mcp", "live": "https://mcp.nseindia.in/cmmkt/mcp"}
 
 
-def fetch(url):
+def cached(path):
+    """Separate pre/post-close snapshots. Recheck failures after one minute."""
+    try:
+        st = os.stat(path)
+        then = dt.datetime.fromtimestamp(st.st_mtime, IST)
+        if then.date() != ASOF.date() or (then.time() >= dt.time(15, 40)) != (ASOF.time() >= dt.time(15, 40)):
+            return None
+        if time.time() - st.st_mtime < (3600 if st.st_size else 60):
+            with open(path, encoding="utf-8") as fh:
+                return fh.read()
+    except FileNotFoundError:
+        pass
+    return None
+
+
+def cache_write(path, body):
     os.makedirs(CACHE, exist_ok=True)
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=CACHE, delete=False) as fh:
+        fh.write(body)
+    os.replace(fh.name, path)
+
+
+def fetch(url):
     local = os.path.join(CACHE, urllib.parse.quote(url, safe=""))
-    if os.path.exists(local):
-        return open(local, encoding="utf-8").read() or None
+    body = cached(local)
+    if body is not None:
+        return body or None
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "mscan"})
         body = urllib.request.urlopen(req, timeout=60).read().decode("utf-8", "replace")
     except Exception:
         body = ""
-    open(local, "w", encoding="utf-8").write(body)
+    cache_write(local, body)
     return body or None
 
 
@@ -68,37 +95,55 @@ def eod2(path):
 def num(x):
     try:
         v = float(str(x).replace(",", ""))
-        return None if v != v else v
+        return v if math.isfinite(v) else None
     except (TypeError, ValueError):
         return None
 
 
+SIZES = {"Largecap": 100, "Midcap": 150, "Smallcap": 250, "Microcap": 250}
+
+
+def valid_lists(rows):
+    names = {r["symbol"] for r in rows}
+    return ("" not in names and len(names) == len(rows) == sum(SIZES.values())
+            and all(sum(r["bucket"] == b for r in rows) == n for b, n in SIZES.items()))
+
+
 def all_listed():
-    """Today's members of every size group, from NSE's own index lists. The copy in data/ is only for days when NSE does not answer."""
+    """Use one complete snapshot. Mixing list vintages risks double counting."""
     out = []
     for b, name in LISTS.items():
         body = nse_get(f"/content/indices/ind_{name}.csv")
-        out += [{"symbol": r["Symbol"].strip(), "bucket": b, "industry": (r.get("Industry") or "").strip()} for r in csv.DictReader(io.StringIO(body)) if r.get("Symbol") and not r["Symbol"].startswith("DUMMY")]
-    if {r["bucket"] for r in out} == set(LISTS):
+        for r in csv.DictReader(io.StringIO((body or "").lstrip("\ufeff"))):
+            sym = (r.get("Symbol") or "").strip().upper()
+            if sym and not sym.startswith("DUMMY"):
+                out.append({"symbol": sym, "bucket": b, "industry": (r.get("Industry") or "").strip()})
+    if valid_lists(out):
         return out
-    import runlog
-    runlog.problem("NSE's index lists did not load, so the saved copy was used; it may miss recent changes", key="index-lists-old")
+    runlog.problem("NSE lists incomplete or duplicated. Using the saved universe for context only", key="index-lists-old")
     with open(os.path.join(ROOT, "data", "universe.csv"), encoding="utf-8") as fh:
-        return list(csv.DictReader(fh))
+        rows = list(csv.DictReader(fh))
+    if not valid_lists(rows):
+        raise ValueError("Saved universe incomplete or duplicated")
+    return [dict(r, saved=True) for r in rows]
 
 
 @functools.lru_cache(None)
 def universe():
-    """The stocks to scan: the size groups the user chose, plus any extra_stocks."""
-    rows = all_listed(); known = {r["symbol"]: r for r in rows}; small = list(BUCKET_INDEX)[-1]
-    return [r for r in rows if r["bucket"] in BUCKET_INDEX] + [{**known.get(s, {"symbol": s, "industry": ""}), "bucket": small} for s in config.get("extra_stocks") if known.get(s, {}).get("bucket") not in BUCKET_INDEX]
+    """Keep actual buckets even for extras outside the enabled size groups."""
+    rows = all_listed()
+    extras = {s.strip().upper() for s in config.get("extra_stocks") if s.strip()}
+    chosen = {r["symbol"]: r for r in rows if r["bucket"] in BUCKET_INDEX or r["symbol"] in extras}
+    for sym in sorted(extras - chosen.keys()):
+        chosen[sym] = {"symbol": sym, "industry": "", "bucket": "Unclassified"}
+    return list(chosen.values())
 
 
 @functools.lru_cache(None)
 def demergers():
     """{symbol: [ex-dates]}. On these days the price drops because a part of the company left, not because it fell."""
     import mdata
-    out, now = {}, dt.datetime.now(IST).date()
+    out, now = {}, ASOF.date()
     with open(os.path.join(ROOT, "data", "demergers.csv"), encoding="utf-8") as fh:
         rows = [(r["symbol"], r["date"]) for r in csv.DictReader(fh)]
     for r in mdata.api("corporates-corporateActions", index="equities", from_date=f"{now - dt.timedelta(days=200):%d-%m-%Y}", to_date=f"{now:%d-%m-%Y}") or []:
@@ -110,30 +155,38 @@ def demergers():
 
 
 def fix_jumps(sym, rows):
-    """Rebases older prices where the price moved because the share changed: a demerger NSE lists, or an overnight jump too big for
-    NSE's price bands, which means a split, bonus or rights issue the source missed. Returns notes on the second kind."""
+    """Preserve prices through unresolved jumps. Flag the event at its date."""
     out, known = [], demergers().get(sym, [])
     for i in range(1, len(rows)):
-        a, b = rows[i - 1]["c"], rows[i]["o"]
-        if not a or not b:
+        prev, row = rows[i - 1], rows[i]
+        if prev.get("isin") and row.get("isin") and prev["isin"] != row["isin"]:
+            row["quarantine"] = f"{sym}: {row['d']} ISIN changed, verify corporate action or ticker reuse"
+            out.append(row["quarantine"])
             continue
-        f, near = b / a, (rows[i]["d"] - rows[i - 1]["d"]).days <= 7
-        listed = rows[i]["d"] in known and f < .97
-        if listed or f > 1.6 or f < .7 and near:
-            for r in rows[:i]:
-                r.update({k: r[k] and r[k] * f for k in "ohlc"})
-            if not listed:
-                out.append(f"{sym}: {rows[i]['d']} opened {f - 1:+.0%} against the day before; treated as a split, bonus or rights issue, so check it")
+        if not prev["c"] or not row["o"]:
+            continue
+        f = row["o"] / prev["c"]
+        if row["d"] in known and f < .97:
+            adjust(rows[:i], row["d"], f, f"{sym}:listed demerger, open/close estimate")
+        elif f > 1.6 or f < .7:
+            row["quarantine"] = f"{sym}: {row['d']} opened {f - 1:+.0%} vs prior close, unresolved action or loss"
+            out.append(row["quarantine"])
     return out
 
 
 @functools.lru_cache(None)
 def meta():
-    m = json.loads(eod2("meta.json") or "{}")
-    hol = {dt.datetime.strptime(k, "%d-%b-%Y").date() for k in m.get("holidays", {})}
-    if not any(h.year == dt.datetime.now(IST).year for h in hol):
+    try:
+        m = json.loads(eod2("meta.json") or "{}")
+        hol = {dt.datetime.strptime(k, "%d-%b-%Y").date() for k in m.get("holidays", {})}
+    except (ValueError, TypeError, AttributeError):
+        m, hol = {}, set()
+    if not any(h.year == ASOF.year for h in hol):
         import mdata
-        hol |= mdata.holidays()
+        try:
+            hol |= mdata.holidays()
+        except (TypeError, ValueError, KeyError, AttributeError):
+            NOTES.append("NSE holiday calendar could not be parsed")
     return m, hol
 
 
@@ -200,7 +253,7 @@ def mcp(server, tool, **args):
 
 
 def eq_row(q, close="close", o="open", h="high", l="low"):
-    return {"SERIES": "", "OPEN_PRICE": q[o], "HIGH_PRICE": q[h], "LOW_PRICE": q[l], "CLOSE_PRICE": q[close], "TTL_TRD_QNTY": q["volume"], "DELIV_QTY": ""}
+    return {"SERIES": q.get("series"), "ISIN": q.get("isin"), "OPEN_PRICE": q[o], "HIGH_PRICE": q[h], "LOW_PRICE": q[l], "CLOSE_PRICE": q[close], "TTL_TRD_QNTY": q["volume"], "DELIV_QTY": ""}
 
 
 LIVE_ALIAS = {"nifty smlcap": "nifty smallcap", "nifty fin service": "nifty financial services", "nifty pvt bank": "nifty private bank",
@@ -217,7 +270,7 @@ def mcp_indices(d):
           for i in snap.get("indices", []) if i.get("date") == str(d)}
     if ix:
         return ix, "mcp"
-    now = dt.datetime.now(IST)
+    now = ASOF
     if d == now.date() and now.time() >= dt.time(15, 40):
         for i in [x for g in ((mcp("live", "cm_get_live_indices", group="all", nameFilter="") or {}).get("indices") or {}).values() for x in g]:
             if (i.get("timeVal") or "").startswith(f"{d:%d-%b-%Y}"):
@@ -258,16 +311,16 @@ def prefill(symbols):
 def nse_get(path):
     """A daily report straight from NSE's archive; only successful downloads are cached."""
     local = os.path.join(CACHE, "nse_" + os.path.basename(path))
-    if os.path.exists(local):
-        return open(local, encoding="utf-8").read()
+    body = cached(local)
+    if body is not None:
+        return body
     try:
         body = urllib.request.urlopen(urllib.request.Request(ARC + path, headers=ARC_UA), timeout=30).read().decode("utf-8", "replace")
     except Exception:
-        return ""
+        body = ""
     if not body.lstrip("\ufeff").startswith(("SYMBOL", "Index Name", "Date", "Company Name")):  # an error page, not a report
-        return ""
-    os.makedirs(CACHE, exist_ok=True)
-    open(local, "w", encoding="utf-8").write(body)
+        body = ""
+    cache_write(local, body)
     return body
 
 
@@ -299,10 +352,16 @@ def nse_files(d):
         paths = f"sec_bhavdata_full_{tag}.csv", f"ind_close_all_{tag}.csv"
         src, eq = "file", parse_eq(nse_get("/products/content/" + paths[0]), d)
         ix = parse_idx(nse_get("/content/indices/" + paths[1]), d)
+        parse_from_archive = bool(ix)
         if not ix or not eq:
             mix, msrc = mcp_indices(d)
             ix = ix or mix
             src = src if eq else msrc
+        if not ix:
+            NOTES.append(f"No index data for {d}")
+        elif not parse_from_archive:
+            for item in ix.values():
+                item["src"] = msrc
         _NSE[d] = (eq, ix)
         if src:
             SRC[d] = src
@@ -324,7 +383,8 @@ def index_row(key, d):
     ix = nse_files(d)[1]
     if key not in ix and SRC.get(d) == "file":
         if d not in _IDX_MCP:
-            _IDX_MCP[d] = mcp_indices(d)[0]
+            data, source = mcp_indices(d)
+            _IDX_MCP[d] = {k: dict(v, src=source) for k, v in data.items()}
         return _IDX_MCP[d].get(key)
     return ix.get(key)
 
@@ -338,12 +398,16 @@ def mcp_history(sym, months=24):
             break
         for r in j["data"]:
             d = dt.date.fromisoformat(r["date"])
+            if d > last_session(meta()[1]):
+                continue
             rows[d] = {"d": d, "o": r["open"], "h": r["high"], "l": r["low"], "c": r["close"], "v": r["volume"], "dlv": None, "pe": None,
-                       "series": r.get("series") or "EQ", "src": "mcp"}
+                       "series": r.get("series"), "isin": r.get("isin"), "src": "mcp"}
+        if not rows:
+            break
         end = str(min(rows) - dt.timedelta(days=1))
     out = [rows[d] for d in sorted(rows)]
     for a in actions(sym, out[0]["d"], out[-1]["d"]) if out else []:
-        adjust(out, dt.date.fromisoformat(a["exDate"]), a.get("adjustmentFactor") or 1)
+        adjust(out, dt.date.fromisoformat(a["exDate"]), a.get("adjustmentFactor") or 1, f"{sym}:NSE MCP {a.get('purpose', 'action')}")
     return out
 
 
@@ -351,11 +415,18 @@ def actions(sym, a, b):
     return (mcp("eod", "get_corporate_actions", symbol=sym, fromDate=str(a), toDate=str(b)) or {}).get("actions", [])
 
 
-def adjust(rows, ex, f):
-    if f != 1:
-        for r in rows:
-            if r["d"] < ex:
-                r.update({k: r[k] and round(r[k] * f, 2) for k in "ohlc"}, v=r["v"] / f, dlv=r["dlv"] and r["dlv"] / f)
+def adjust(rows, ex, f, evidence="NSE MCP"):
+    f = num(f)
+    if not f or f <= 0 or f == 1:
+        return
+    event = {"id": f"{ex}:{evidence}:{f}", "date": str(ex), "factor": f, "evidence": evidence}
+    for r in rows:
+        if r["d"] < ex and event not in r.get("adjustments", []):
+            if "raw" not in r:
+                r["raw"] = {k: r.get(k) for k in ("o", "h", "l", "c", "v", "dlv")}
+            r.setdefault("adjustments", []).append(event)
+            r.update({k: r[k] and r[k] * f for k in "ohlc"}, v=r["v"] / f,
+                     dlv=r.get("dlv") and r["dlv"] / f)
 
 
 def load_extra(paths):
@@ -374,52 +445,65 @@ _SER = {}
 
 def last_session(hol):
     """Newest date whose session can be complete: today only on a trading day after 15:40 IST."""
-    now = dt.datetime.now(IST)
-    return now.date() if now.time() >= dt.time(15, 40) else now.date() - dt.timedelta(days=1)
+    now = ASOF
+    d = now.date() if now.time() >= dt.time(15, 40) else now.date() - dt.timedelta(days=1)
+    while d.weekday() >= 5 or d in hol:
+        d -= dt.timedelta(days=1)
+    return d
 
 
 def series(name):
     key = name.lower()
     if key in _SER:
         return _SER[key]
+    cutoff = last_session(meta()[1])
     rows = []
     for r in csv.DictReader(io.StringIO(eod2(f"daily/{key}.csv") or "")):
         c = num(r.get("Close"))
         if c is not None:
-            rows.append({"d": dt.date.fromisoformat(r["Date"]), "o": num(r["Open"]), "h": num(r["High"]), "l": num(r["Low"]),
+            try:
+                day = dt.date.fromisoformat(r.get("Date") or "")
+            except ValueError:
+                NOTES.append(f"{name}: discarded a mirror record with an invalid date")
+                continue
+            rows.append({"d": day, "o": num(r.get("Open")), "h": num(r.get("High")), "l": num(r.get("Low")),
                          "c": c, "v": num(r.get("Volume")) or 0, "dlv": num(r.get("DLV_QTY")), "pe": num(r.get("P/E")),
-                         "series": r.get("Series") or "EQ", "src": "eod2"})
+                         "series": r.get("Series") or "EQ", "isin": r.get("ISIN"), "src": "eod2"})
     is_index = key.startswith("nifty") or key == "india vix"
+    rows = [r for r in rows if r["d"] <= cutoff]
     if not rows and not is_index:
         rows = mcp_history(name.upper())
     if not rows and not is_index:
-        rows += sorted(EXTRA.get(key, {}).values(), key=lambda x: x["d"])
+        rows = sorted((r for r in EXTRA.get(key, {}).values() if r["d"] <= cutoff), key=lambda x: x["d"])
+        if rows:
+            NOTES.extend(fix_jumps(name.upper(), rows))
         _SER[key] = rows
         return rows
-    last = rows[-1]["d"] if rows else dt.date.today() - dt.timedelta(days=30)
+    last = rows[-1]["d"] if rows else ASOF.date() - dt.timedelta(days=30)
     _, hol = meta()
     for d in sessions_after(last, last_session(hol), hol):
         r = index_row(key, d) if is_index else None
         if r and num(r["Closing Index Value"]):
             rows.append({"d": d, "o": num(r["Open Index Value"]), "h": num(r["High Index Value"]), "l": num(r["Low Index Value"]),
                          "c": num(r["Closing Index Value"]), "v": num(r.get("Volume")) or 0, "dlv": None, "pe": num(r.get("P/E")),
-                         "series": "IDX", "src": SRC.get(d, "file")})
+                         "series": "IDX", "src": r.get("src", "file")})
             continue
         r = None if is_index else stock_row(name.upper(), d)
         if r and num(r["CLOSE_PRICE"]):
-            if rows and num(r["OPEN_PRICE"]) and num(r["OPEN_PRICE"]) / rows[-1]["c"] < 0.85:
+            if rows and num(r["OPEN_PRICE"]) and rows[-1]["c"] and not .85 <= num(r["OPEN_PRICE"]) / rows[-1]["c"] <= 1.6:
                 gap = f"{name}: {d} opened {num(r['OPEN_PRICE']) / rows[-1]['c'] - 1:+.0%} vs prior close"
-                f = [a for a in actions(name.upper(), d, d) if (a.get("adjustmentFactor") or 1) != 1]
+                f = [a for a in actions(name.upper(), d, d) if a.get("exDate") == str(d)
+                     and (num(a.get("adjustmentFactor")) or 0) > 0 and num(a["adjustmentFactor"]) != 1]
                 for a in f:
-                    adjust(rows, d, a["adjustmentFactor"])
-                NOTES.append(gap + (f"; adjusted for {f[0]['purpose']}" if f else "; no split or bonus found on NSE, check the news"))
+                    adjust(rows, d, a["adjustmentFactor"], f"{name}:NSE MCP {a.get('purpose', 'action')}")
+                NOTES.append(gap + (f"; adjusted for {f[0].get('purpose', 'NSE action')}" if f else "; no split or bonus found on NSE, check the news"))
             rows.append({"d": d, "o": num(r["OPEN_PRICE"]), "h": num(r["HIGH_PRICE"]), "l": num(r["LOW_PRICE"]),
                          "c": num(r["CLOSE_PRICE"]), "v": num(r["TTL_TRD_QNTY"]) or 0, "dlv": num(r.get("DELIV_QTY")), "pe": None,
-                         "series": r["SERIES"] or (rows[-1]["series"] if rows else "EQ"), "src": SRC.get(d, "file")})
+                         "series": r["SERIES"], "isin": r.get("ISIN"), "src": SRC.get(d, "file")})
     last = rows[-1]["d"] if rows else dt.date.min
-    rows += sorted((x for x in EXTRA.get(key, {}).values() if x["d"] > last), key=lambda x: x["d"])
+    rows += sorted((x for x in EXTRA.get(key, {}).values() if last < x["d"] <= cutoff), key=lambda x: x["d"])
     if not is_index:
-        NOTES.extend(x for x in fix_jumps(name.upper(), rows) if x.split()[1] > str(dt.date.today() - dt.timedelta(days=400)))
+        NOTES.extend(x for x in fix_jumps(name.upper(), rows) if x.split()[1] > str(ASOF.date() - dt.timedelta(days=400)))
     _SER[key] = rows
     return rows
 
@@ -456,7 +540,7 @@ def spark(xs):
 
 def stock_metrics(sym, bucket, ic):
     rows = series(sym)
-    if len(rows) < 60:
+    if len(rows) < 60 or any((num(r.get("c")) or 0) <= 0 for r in rows[-252:]):
         return None
     c = [r["c"] for r in rows]; h = [r["h"] or r["c"] for r in rows]; l = [r["l"] or r["c"] for r in rows]; v = [r["v"] for r in rows]
     tr = [max(h[i] - l[i], abs(h[i] - c[i - 1]), abs(l[i] - c[i - 1])) for i in range(1, len(c))]
@@ -465,7 +549,7 @@ def stock_metrics(sym, bucket, ic):
     s200p = sma(c, 200, end=-20)
     hi, lo = max(h[-252:]), min(l[-252:])
     rs = [r["c"] / ic[r["d"]] for r in rows if r["d"] in ic]
-    dl = [r["dlv"] / r["v"] * 100 for r in rows[-21:-1] if r["dlv"] and r["v"]]
+    dl = [r["dlv"] / r["v"] * 100 for r in rows[-21:-1] if r["dlv"] is not None and 0 <= r["dlv"] <= r["v"] and r["v"]]
     last, avgv = rows[-1], sum(v[-21:-1]) / 20
     up = sum(v[i] for i in range(-50, 0) if c[i] > c[i - 1]); dn = sum(v[i] for i in range(-50, 0) if c[i] < c[i - 1])
     m = {"symbol": sym, "bucket": bucket, "asof": str(last["d"]), "src": last["src"], "series": last["series"],
@@ -474,11 +558,11 @@ def stock_metrics(sym, bucket, ic):
          "hi52": round(hi, 2), "pct_from_hi52": round((c[-1] / hi - 1) * 100, 2), "pct_above_lo52": round((c[-1] / lo - 1) * 100, 2),
          "atr14": round(atr, 2), "atr_pct": round(atr / c[-1] * 100, 2), "rsi14": round(rsi(c), 1),
          "vol_x20": round(v[-1] / avgv, 2) if avgv else None,
-         "deliv_pct": round(last["dlv"] / last["v"] * 100, 1) if last["dlv"] and last["v"] else None,
+         "deliv_pct": round(last["dlv"] / last["v"] * 100, 1) if last["dlv"] is not None and 0 <= last["dlv"] <= last["v"] and last["v"] else None,
          "deliv_avg20": round(sum(dl) / len(dl), 1) if dl else None,
          "adtv_cr": round(sum(r["c"] * r["v"] for r in rows[-20:]) / 20 / 1e7, 1),
          "ret_1m": ret(c, 21), "ret_3m": ret(c, 63), "rs_3m": ret(rs, 63), "rs_at_high": len(rs) > 200 and rs[-1] >= 0.98 * max(rs[-252:]),
-         "ext_atr_sma50": round((c[-1] - s50) / atr, 1), "range15_pct": round((max(h[-15:]) - min(l[-15:])) / c[-1] * 100, 1),
+         "ext_atr_sma50": round((c[-1] - s50) / atr, 1) if atr else None, "range15_pct": round((max(h[-15:]) - min(l[-15:])) / c[-1] * 100, 1),
          "updown_vol_50d": round(up / dn, 2) if dn else None, "spark30": spark(c[-30:])}
     f = []
     if s200 and s200p and c[-1] > s50 > s150 > s200 and s200 > s200p and m["pct_above_lo52"] >= 25 and m["pct_from_hi52"] >= -25:
@@ -490,7 +574,7 @@ def stock_metrics(sym, bucket, ic):
     if m["range15_pct"] <= 2.5 * m["atr_pct"]: f.append("TIGHT")
     if (abs(c[-1] - s20) <= atr or abs(c[-1] - s50) <= atr) and c[-1] > s50 and m["vol_x20"] and m["vol_x20"] < 1: f.append("PULLBACK")
     if m["rs_at_high"]: f.append("RS_HIGH")
-    if m["ext_atr_sma50"] > 4 or m["rsi14"] > 80: f.append("EXTENDED")
+    if (m["ext_atr_sma50"] or 0) > 4 or m["rsi14"] > 80: f.append("EXTENDED")
     if m["series"] == "BE": f.append("T2T")
     if not s200: f.append("SHORT_HISTORY")
     m["flags"] = " ".join(f)
@@ -501,12 +585,17 @@ def stock_metrics(sym, bucket, ic):
 def idx_text(name):
     s = series(name)
     c = [r["c"] for r in s]
-    pe = next((r["pe"] for r in reversed(s) if r["pe"]), None)
+    problem = history_problem(s, 200)
+    if problem:
+        return f"{nice(name)} unavailable ({problem})"
+    pe = s[-1].get("pe")
     return (f"{nice(name)}: {c[-1]:.2f} as of {s[-1]['d']} [{s[-1]['src']}] ({ret(c, 1):+}% day, {ret(c, 5):+}% 1w, {ret(c, 21):+}% 1m, "
             f"{ret(c, 63):+}% 3m) vs50DMA {(c[-1] / sma(c, 50) - 1) * 100:+.1f}% vs200DMA {(c[-1] / sma(c, 200) - 1) * 100:+.1f}%" + (f" P/E {pe:g}" if pe else ""))
 
 
 def sectors():
+    if history_problem(series("nifty 50"), 64):
+        return []
     n = [r["c"] for r in series("nifty 50")]
     out = []
     for s in SECTORS:
@@ -514,7 +603,7 @@ def sectors():
         c = [r["c"] for r in rows]
         if rows and rows[-1]["d"] != series("nifty 50")[-1]["d"]:
             NOTES.append(f"Nifty {nice(s)} left out of the sector table: its last value is from {rows[-1]['d']}")
-        elif len(c) > 63:
+        elif not history_problem(rows, 64):
             out.append((ret(c, 21) - ret(n, 21), ret(c, 5) - ret(n, 5), ret(c, 63) - ret(n, 63), "Nifty " + nice(s)))
     out.sort(key=lambda t: -(t[0] + t[1]))
     print("Sectors vs Nifty (1m / 1w / 3m, pp), strongest first: " + "; ".join(f"{x[3]} {x[0]:+.1f}/{x[1]:+.1f}/{x[2]:+.1f}" for x in out))
@@ -524,6 +613,9 @@ def sectors():
 # data for the email and the charts
 def regime(name, a50, a200):
     """One fixed rule, so every task calls the same regime. a50/a200 = % of the bucket's stocks above their 50 and 200 DMA."""
+    problem = history_problem(series(name), 200)
+    if problem or a50 is None or a200 is None:
+        return {"call": "UNKNOWN", "why": problem or "no eligible breadth observations"}
     c = [r["c"] for r in series(name)]
     d50, d200 = (c[-1] / sma(c, 50) - 1) * 100, (c[-1] / sma(c, 200) - 1) * 100
     if d200 < 0 or (d50 < 0 and a200 < 40):
@@ -536,17 +628,102 @@ def regime(name, a50, a200):
     return {"call": call, "why": why}
 
 
+def history_problem(rows, minimum=205):
+    """An observation is current only against the expected close, never the newest stock."""
+    if not rows:
+        return "missing"
+    hol = meta()[1]
+    cutoff = last_session(hol)
+    if rows[-1]["d"] != cutoff:
+        return "stale"
+    if rows[-1].get("src") not in ("file", "mcp", "eod2"):
+        return "provisional"
+    if len(rows) < minimum:
+        return "short"
+    recent = rows[-minimum:]
+    if any(r.get("src") not in ("file", "mcp", "eod2") for r in recent):
+        return "provisional history"
+    if any(r.get("quarantine") for r in rows[-max(minimum, 252):]):
+        return "unresolved jump"
+    if any((num(r.get("c")) or 0) <= 0 for r in recent):
+        return "invalid close"
+    dates = [r["d"] for r in recent]
+    if dates != sorted(set(dates)):
+        return "duplicate or unordered dates"
+    expected = sessions_after(cutoff - dt.timedelta(days=7), cutoff, hol)
+    if not set(expected).issubset(dates):
+        return "missing recent session"
+    return None
+
+
+def market_blockers():
+    hol = meta()[1]
+    reasons = []
+    if not any(h.year == ASOF.year for h in hol):
+        reasons.append("missing holiday calendar")
+    if any(r.get("saved") for r in universe()):
+        reasons.append("saved universe")
+    problem = history_problem(series("nifty 50"), 200)
+    if problem:
+        reasons.append("Nifty 50: " + problem)
+    return reasons
+
+
+def call_blockers(symbol, bucket):
+    reasons = market_blockers()
+    if bucket not in BUCKET_INDEX or not any(u["symbol"] == symbol and u["bucket"] == bucket for u in universe()):
+        return reasons + ["outside configured buckets"]
+    for name, minimum in ((BUCKET_INDEX[bucket], 200), (symbol, 205)):
+        rows = series(name)
+        problem = history_problem(rows, minimum)
+        if problem:
+            reasons.append(f"{name}: {problem}")
+        elif name == symbol:
+            if rows[-1].get("series") != "EQ":
+                reasons.append("not verified EQ")
+            if any((num(r.get(k)) or 0) <= 0 for r in rows[-205:] for k in ("o", "h", "l", "v")):
+                reasons.append("missing or invalid OHLCV")
+    return reasons
+
+
+def coverage(uni):
+    counts = dict(selected=len(uni), fetched=0, current=0, provisional=0, eligible=0,
+                  excluded=0, reasons={}, exclusions={})
+    for u in uni:
+        sym = u["symbol"]
+        rows = series(sym)
+        counts["fetched"] += bool(rows)
+        current = bool(rows and rows[-1]["d"] == last_session(meta()[1]))
+        counts["current"] += current
+        counts["provisional"] += current and rows[-1].get("src") not in ("file", "mcp", "eod2")
+        reason = history_problem(rows) if u["bucket"] in BUCKET_INDEX else "outside configured buckets"
+        if reason:
+            counts["excluded"] += 1
+            counts["reasons"][reason] = counts["reasons"].get(reason, 0) + 1
+            counts["exclusions"][sym] = reason
+        else:
+            counts["eligible"] += 1
+    return counts
+
+
 def breadth(uni):
     out = {}
     for b in BUCKET_INDEX:
-        n = up50 = up200 = was50 = was200 = 0
-        for u in uni:
-            c = [r["c"] for r in series(u["symbol"])] if u["bucket"] == b else []
-            if len(c) >= 205:
-                n += 1; up50 += c[-1] > sma(c, 50); up200 += c[-1] > sma(c, 200)
-                was50 += c[-6] > sma(c, 50, -5); was200 += c[-6] > sma(c, 200, -5)
-        out[b] = {k: round(v * 100 / n) for k, v in (("a50", up50), ("a200", up200), ("a50_week_ago", was50), ("a200_week_ago", was200))}
-        out[b]["stocks"] = n
+        group = [u for u in uni if u["bucket"] == b]
+        counts = coverage(group)
+        n = counts["eligible"]
+        up50 = up200 = was50 = was200 = 0
+        for u in group:
+            if u["symbol"] in counts["exclusions"]:
+                continue
+            c = [r["c"] for r in series(u["symbol"])]
+            up50 += c[-1] > sma(c, 50)
+            up200 += c[-1] > sma(c, 200)
+            was50 += c[-6] > sma(c, 50, -5)
+            was200 += c[-6] > sma(c, 200, -5)
+        out[b] = {k: round(v * 100 / n) if n else None for k, v in
+                  (("a50", up50), ("a200", up200), ("a50_week_ago", was50), ("a200_week_ago", was200))}
+        out[b].update(stocks=n, coverage=counts)
     return out
 
 
@@ -556,17 +733,44 @@ def load_all(uni):
     prefill([u["symbol"] for u in uni])
 
 
-def write_market(names, br, sec):
+def write_market(names, br, sec, counts=None):
     """market.json: the market blocks in mail.py and charts.py read this file."""
     idx = []
     for name in names:
         s = series(name); c = [r["c"] for r in s]
+        if history_problem(s, 200):
+            continue
         idx.append({"name": nice(name), "date": str(s[-1]["d"]), "src": s[-1]["src"], "close": c[-1], "d1": ret(c, 1), "w1": ret(c, 5), "m1": ret(c, 21), "m3": ret(c, 63),
-                    "vs50": round((c[-1] / sma(c, 50) - 1) * 100, 1), "vs200": round((c[-1] / sma(c, 200) - 1) * 100, 1), "pe": next((r["pe"] for r in reversed(s) if r["pe"]), None)})
+                    "vs50": round((c[-1] / sma(c, 50) - 1) * 100, 1), "vs200": round((c[-1] / sma(c, 200) - 1) * 100, 1), "pe": s[-1].get("pe")})
     reg = {b: regime(BUCKET_INDEX[b], br[b]["a50"], br[b]["a200"]) for b in br}
-    json.dump({"indices": idx, "breadth": br, "regime": reg, "sectors": [{"name": x[3][6:], "m1": round(x[0], 1), "w1": round(x[1], 1), "m3": round(x[2], 1)} for x in sec]},
-              open("market.json", "w", encoding="utf-8"), indent=1)
+    blockers = market_blockers()
+    eligible = []
+    events = {}
+    for u in universe():
+        sym, bucket = u["symbol"], u["bucket"]
+        if not blockers and bucket in reg and reg[bucket]["call"] != "UNKNOWN" and not call_blockers(sym, bucket):
+            eligible.append(sym)
+        rows = series(sym)
+        for r in rows[-252:]:
+            if r.get("quarantine"):
+                events.setdefault(sym, []).append({"date": str(r["d"]), "quarantine": r["quarantine"]})
+            for event in r.get("adjustments", []):
+                if event not in events.setdefault(sym, []):
+                    events[sym].append(event)
+    market = {"asof": ASOF.isoformat(), "session": str(last_session(meta()[1])),
+              "coverage": counts if counts is not None else coverage(universe()), "blockers": blockers,
+              "eligible_symbols": eligible, "actions": events,
+              "indices": idx, "breadth": br, "regime": reg,
+              "sectors": [{"name": x[3][6:], "m1": round(x[0], 1), "w1": round(x[1], 1), "m3": round(x[2], 1)} for x in sec]}
+    with tempfile.NamedTemporaryFile("w", dir=".", delete=False, encoding="utf-8") as fh:
+        json.dump(market, fh, indent=1)
+    os.replace(fh.name, "market.json")
+    if market["blockers"]:
+        print("NEW CALLS BLOCKED: " + ", ".join(market["blockers"]))
     for b in br:
+        if not br[b]["stocks"]:
+            print(f"{b} breadth unavailable, no eligible stocks")
+            continue
         print(f"{b} breadth: {br[b]['a50']}% above 50 DMA (a week ago {br[b]['a50_week_ago']}%), {br[b]['a200']}% above 200 DMA (a week ago {br[b]['a200_week_ago']}%), {br[b]['stocks']} stocks")
     for b, r in reg.items():
         print(f"REGIME {b}: {r['call']} ({r['why']})")
@@ -575,22 +779,24 @@ def write_market(names, br, sec):
 
 # commands
 def cmd_day():
-    now = dt.datetime.now(IST); today = now.date()
+    now = ASOF; today = now.date()
     m, hol = meta()
     trading = today.weekday() < 5 and today not in hol
     closed = now.time() >= dt.time(15, 40)
-    last = max(r["d"] for r in series("nifty 50") if r["src"] == "eod2")
+    last = max((r["d"] for r in series("nifty 50") if r["src"] == "eod2"), default=None)
+    if last is None:
+        print(f"NOW {now:%Y-%m-%d %a %H:%M} IST | TRADING_DAY unknown | HISTORY_LAST unavailable")
+        print("NEW CALLS BLOCKED: missing Nifty 50 mirror history")
+        return
     upto = today if (trading and closed) else today - dt.timedelta(days=1)
     missing = sessions_after(last, upto, hol)
     covered = [d for d in missing if nse_files(d) and d in SRC]
     if not any(h.year == today.year for h in hol):
         NOTES.append(f"the holiday calendar has no {today.year} dates yet; before relying on TRADING_DAY, check today against NSE's holiday list by web search")
-    if trading and closed and today not in covered:
-        stamp = (mcp("live", "cm_get_live_indices", group="broad", nameFilter="NIFTY 50") or {}).get("nseTimestamp")
-        if stamp and not stamp.startswith(f"{today:%d-%b-%Y}"):  # NSE is up and has had no session today
-            trading, missing = False, [d for d in missing if d != today]
-            NOTES.append(f"NSE's live feed is still at {stamp}, so today is treated as a market holiday")
-    print(f"NOW {now:%Y-%m-%d %a %H:%M} IST | TRADING_DAY {'yes' if trading else 'no'} | MARKET {'closed' if closed or not trading else 'open'}")
+    if trading and closed and today in missing and today not in covered:
+        NOTES.append("Today's close is missing. Verify the session against the exchange calendar")
+    state = ("yes" if trading else "no") if any(h.year == today.year for h in hol) else "unknown"
+    print(f"NOW {now:%Y-%m-%d %a %H:%M} IST | TRADING_DAY {state} | MARKET {'closed' if closed or not trading else 'open'}")
     print(f"HISTORY_LAST {last} (eod2_data)")
     print("SESSIONS_AFTER_HISTORY " + (",".join(map(str, missing)) or "none"))
     print("FILLED_FROM_NSE " + (", ".join(f"{d} [{SRC[d]}]" for d in covered) or "none") + "  (file = official close with delivery, mcp = official close, live = last trade, provisional)")
@@ -605,25 +811,32 @@ def cmd_scan():
     for name in INDICES:
         print(idx_text(name))
     pulse()
+    counts = coverage(uni)
+    newest = str(last_session(meta()[1]))
+    print(f"Session {newest}: " + ", ".join(f"{k}={v}" for k, v in counts.items() if k != "exclusions"))
+    if counts["current"] < counts["selected"]:
+        runlog.problem(f"{counts['selected'] - counts['current']} selected stocks lack the {newest} close", key="stocks-missing-session")
     out = []
     for u in uni:
-        ic = {r["d"]: r["c"] for r in series(BUCKET_INDEX[u["bucket"]])}
+        if u["symbol"] in counts["exclusions"]:
+            continue
+        ic = {r["d"]: r["c"] for r in series(BUCKET_INDEX[u["bucket"]]) if r["c"]}
         m = stock_metrics(u["symbol"], u["bucket"], ic)
         if m:
             out.append(m)
-    newest = max(m["asof"] for m in out)
-    stale = [m["symbol"] for m in out if m["asof"] != newest]
-    print(f"Stocks: {len(out)}; newest session {newest}; {len(stale)} lack it" + (f" (e.g. {', '.join(stale[:10])})" if stale else ""))
-    if stale:
-        runlog.problem(f"{len(stale)} universe stocks have no price for {newest}: {', '.join(stale[:10])}", key="stocks-missing-session")
     for b in BUCKET_INDEX:
         bb = [m for m in out if m["bucket"] == b]
         print(f"{b}: {sum(m['pct_from_hi52'] >= 0 for m in bb)} at a 52-week high, {sum(m['chg_pct'] > 0 for m in bb)}/{len(bb)} up on their last session")
     sec = sectors()
-    write_market(INDICES, breadth(uni), sec)
+    write_market(INDICES, breadth(uni), sec, counts)
     for n in NOTES:
         print("NOTE " + n)
     fname = f"scan_{newest.replace('-', '')}.csv"
+    if not out:
+        print("No eligible stocks. No ranking produced.")
+        with open(fname, "w", newline="", encoding="utf-8") as fh:
+            csv.writer(fh).writerow(["symbol", "asof"])
+        return
     with open(fname, "w", newline="", encoding="utf-8") as fh:
         w = csv.DictWriter(fh, fieldnames=list(out[0].keys())); w.writeheader(); w.writerows(out)
     cols = ["symbol", "asof", "close", "chg_pct", "score", "flags", "pct_from_hi52", "vol_x20", "deliv_pct", "deliv_avg20", "rsi14", "atr_pct", "rs_3m", "adtv_cr"]
@@ -759,24 +972,23 @@ def cmd_tech(names):
 
 
 def cmd_check(items):
-    print("symbol,date,source,close,day_pct,stop,vs_stop_pct,status,days_traded_below_stop_last10,first_of_those,sma50,sma200,rsi14,atr14,pct_from_hi52,value,pnl,pnl_pct")
+    print("symbol,date,source,close,day_pct,stop,vs_stop_pct,status,sma50,sma200,rsi14,atr14,pct_from_hi52,value,pnl,pnl_pct")
     value = cost = 0
     for it in items:
         sym, *x = it.split(":")
         qty, avg, stop = ([num(i) for i in x] + [None] * 3)[:3]
         rows = series(sym)
-        if len(rows) < 20:
-            print(f"{sym},n/a: not on NSE or no data"); continue
+        problem = history_problem(rows, 20)
+        if problem:
+            print(f"{sym},n/a: {problem}")
+            continue
         h, l, c, _ = bars(rows)
         atr = sum(max(h[i] - l[i], abs(h[i] - c[i - 1]), abs(l[i] - c[i - 1])) for i in range(len(c) - 14, len(c))) / 14
         status = "no stop" if not stop else "BELOW STOP" if c[-1] <= stop else "TOUCHED TODAY" if l[-1] <= stop else "WITHIN 1 ATR" if c[-1] - stop <= atr else "ok"
-        hits = [x["d"] for x in rows[-10:] if stop and (x["l"] or x["c"]) <= stop]
-        if status in ("ok", "WITHIN 1 ATR") and hits:
-            status = "STOP HIT EARLIER"
         val, pnl = qty and qty * c[-1], qty and avg and qty * (c[-1] - avg)
         if pnl is not None:
             value += val; cost += qty * avg
-        print(",".join(str(i) for i in (sym, rows[-1]["d"], rows[-1]["src"], c[-1], ret(c, 1), stop or "", round((c[-1] / stop - 1) * 100, 1) if stop else "", status, len(hits) if stop else "", hits[0] if hits else "",
+        print(",".join(str(i) for i in (sym, rows[-1]["d"], rows[-1]["src"], c[-1], ret(c, 1), stop or "", round((c[-1] / stop - 1) * 100, 1) if stop else "", status,
                                          f2(sma(c, 50)), f2(sma(c, 200)), round(rsi(c), 1), round(atr, 2), round((c[-1] / max(h[-252:]) - 1) * 100, 1),
                                          round(val) if val else "", round(pnl) if pnl is not None else "", round((c[-1] / avg - 1) * 100, 1) if avg else "")))
     if cost:
@@ -786,7 +998,7 @@ def cmd_check(items):
 
 
 def cmd_ca(names):
-    t = dt.datetime.now(IST).date()
+    t = ASOF.date()
     for s in names:
         a = actions(s.upper(), t - dt.timedelta(days=365), t + dt.timedelta(days=120))
         print(f"{s}: " + ("; ".join(f"{x['exDate']}{' UPCOMING' if x['exDate'] > str(t) else ''} {x['purpose']}" for x in a) or "none found on NSE"))
@@ -837,6 +1049,9 @@ def cmd_week():
         for r in series(name):
             wk[r["d"].isocalendar()[:2]] = r["c"]
         w = list(wk.values())
+        if len(w) < 50 or history_problem(series(name), 200):
+            print(f"{nice(name)}: weekly comparison unavailable")
+            continue
         print(idx_text(name) + f" | weekly close vs 20w avg {(w[-1] / sma(w, 20) - 1) * 100:+.1f}%, vs 50w avg {(w[-1] / sma(w, 50) - 1) * 100:+.1f}%")
     pulse()
     uni = universe()
