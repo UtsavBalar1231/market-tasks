@@ -18,6 +18,7 @@ A *munshi* is the trusted clerk who keeps your ledger. This one is a plugin for 
 - **Short.** One answer, your moves, two or three charts. The full analysis is an attached PDF.
 - **Honest.** Each email ends with what went wrong in that run. The strategies come with their real test results, including the ones that failed.
 - **Yours.** Choose company sizes, styles and risk. Add your own strategies without touching the defaults.
+- **Your look.** Muted pastels by default, plus Nord, Rosé Pine, Tokyo Night, Gruvbox and a light theme.
 - **It remembers.** Every run first reads its past emails, so calls don't get lost or quietly flipped.
 
 ## Install

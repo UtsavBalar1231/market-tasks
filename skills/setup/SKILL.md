@@ -29,7 +29,7 @@ Show `strategies.py list` in plain words, with each one's honest test result. Mo
 
 ## Round 4: the emails
 11. Email through Gmail, or files on this machine? Which address? `delivery`, `email`
-12. 30-second summary, or longer? `detail` Which language? `language`
+12. 30-second summary, or longer? `detail` Which language? `language` Which look? `theme`: catppuccin (muted pastels, the default), rose-pine, nord, tokyo-night, gruvbox, midnight, or latte (light; only for people whose phone is in light mode)
 13. Which runs: pre-market (8:10), evening scan (19:40), market news (7:20), weekly review (Saturday 9:45)? Times in IST.
 14. Stocks you already own or follow? `watchlist`. Holdings are optional and stay on this machine: a CSV with symbol, quantity, average_price. `holdings_file`
 

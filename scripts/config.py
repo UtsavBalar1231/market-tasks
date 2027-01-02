@@ -19,10 +19,11 @@ DEFAULTS = {
     "avoid_sectors": [], "max_pledge_pct": 10, "watchlist": [],
     "holdings_file": "",                                            # a private CSV on this machine: symbol,quantity,average_price
     "strategy_settings": {},                                        # change a built-in without editing it: {"breakout": {"max_days": 20}}
+    "theme": "catppuccin",                                          # muted pastels; see theme.py for the others
     "detail": "short",                                              # short = 30-second email, normal = about twice that
     "language": "English"}
 CHOICES = {"buckets": {"Largecap", "Midcap", "Smallcap"}, "long_term": {"growth", "compounder", "turnaround", "cheap"},
-           "weak_market": {"small", "cash", "normal"}, "delivery": {"gmail", "file"}, "detail": {"short", "normal"}}
+           "weak_market": {"small", "cash", "normal"}, "delivery": {"gmail", "file"}, "detail": {"short", "normal"}, "theme": {"catppuccin", "rose-pine", "nord", "tokyo-night", "gruvbox", "midnight", "latte"}}
 PLACES = [os.environ.get("CHARTMUNSHI_CONFIG"), "config.json", os.path.expanduser("~/.chartmunshi/config.json")]
 PATH = next((p for p in PLACES if p and os.path.exists(p)), None)
 

@@ -1,5 +1,5 @@
 """Offline checks. Nothing here touches the network."""
-import importlib, json, os, re, sys, tempfile, unittest
+import importlib, json, os, re, sys, tempfile, unittest, unittest.mock
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."); sys.path.insert(0, os.path.join(ROOT, "scripts"))
 WORK = tempfile.mkdtemp(); os.chdir(WORK); os.environ["CHARTMUNSHI_CONFIG"] = os.path.join(WORK, "config.json")
@@ -63,6 +63,19 @@ class Email(unittest.TestCase):
     def test_next_run_can_read_the_email(self):
         t = mail.email_text(self.c, [{"kind": "broken", "key": "x-late", "what": "a | b", "auto": False}])
         p = history.sections(t); self.assertEqual(len(history.table(p["LEDGER"])), 2); self.assertEqual(history.table(p["RUN LOG"])[0][1], "x-late")
+
+
+class Themes(unittest.TestCase):
+    def test_every_theme_is_readable(self):
+        import theme
+        for n in theme.THEMES:
+            with unittest.mock.patch.object(config, "get", lambda k, n=n: n):
+                importlib.reload(theme)
+            for bg in (theme.PAGE, theme.CARD): self.assertGreaterEqual(theme.contrast(theme.MUTED, bg), 4.5, n)
+            self.assertGreaterEqual(theme.contrast(theme.LINK, theme.CARD), 4.5, n)
+            for k, (bg, fg) in theme.TONE.items(): self.assertGreaterEqual(theme.contrast(fg, bg), 4.5, f"{n} {k}"); self.assertGreaterEqual(theme.contrast(theme.INK, bg), 4.5, f"{n} {k}")
+            for c in (theme.GOOD, theme.BAD, theme.WARN, theme.INFO): self.assertGreaterEqual(theme.contrast(c, theme.CARD), 3, n)
+        self.assertEqual(set(theme.THEMES), config.CHOICES["theme"]); importlib.reload(theme)
 
 
 class Fit(unittest.TestCase):

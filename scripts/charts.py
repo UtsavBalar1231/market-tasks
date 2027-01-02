@@ -1,4 +1,4 @@
-"""Charts for the market emails: PNGs sized for a phone, dark so they look the same in Gmail's light and dark themes.
+"""Charts for the market emails: PNGs sized for a phone, in the user's theme.
 
   python3 charts.py trend                      Nifty, Midcap 150, Smallcap 250 against their 50 and 200 DMA      -> trend.png
   python3 charts.py sectors                    strongest and weakest sectors against Nifty (needs market.json)    -> sectors.png
@@ -18,10 +18,9 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.patches import Rectangle
 
-import mdata, mscan, runlog
+import mdata, mscan, runlog, theme
 
-BG, GRID, INK, MUTED = "#121A2E", "#26314D", "#EEF2FA", "#9AA7C0"
-UP, DOWN, BLUE, GOLD = "#00A888", "#EB6263", "#338CED", "#D28E05"
+BG, GRID, INK, MUTED, UP, DOWN, BLUE, GOLD = theme.CARD, theme.LINE, theme.INK, theme.MUTED, theme.GOOD, theme.BAD, theme.INFO, theme.WARN
 plt.rcParams.update({"font.family": ["Inter", "DejaVu Sans"], "font.size": 9.5, "text.color": INK, "axes.facecolor": BG, "figure.facecolor": BG, "savefig.facecolor": BG,
                      "axes.edgecolor": GRID, "axes.labelcolor": MUTED, "xtick.color": MUTED, "ytick.color": MUTED, "axes.spines.top": False, "axes.spines.right": False,
                      "axes.spines.left": False, "axes.spines.bottom": False, "ytick.left": False, "xtick.bottom": False, "axes.grid": False, "axes.unicode_minus": False})

@@ -34,12 +34,11 @@ Problems come from runlog.py: add each one there before building. Tool failures 
 import datetime as dt, hashlib, html, json, os, re, shutil, subprocess, sys
 
 import config, history, runlog
+from theme import CARD, INFO, INK, LINE, LINK, MUTED, PAGE, SOFT, TONE
 
 NAMES = {"A": "Pre-market", "B": "Evening scan", "C": "Market news", "D": "Weekly review"}
 STEPS = {"A": 5, "B": 9, "C": 8, "D": 13}  # numbered steps in each skill; step 1 is always the look back
 BUDGET = {k: v * (2 if config.get("detail") == "normal" else 1) for k, v in {"A": 130, "B": 190, "C": 210, "D": 230}.items()}
-PAGE, CARD, LIFT, LINE, INK, SOFT, MUTED = "#0A0F1E", "#121A2E", "#1B2540", "#26314D", "#EEF2FA", "#C9D2E5", "#9AA7C0"
-TONE = {"good": ("#0E3B33", "#7FF0CF"), "bad": ("#4A1F2A", "#FFB4BC"), "warn": ("#45330D", "#FFD98A"), "info": ("#15325A", "#A9D2FF"), "flat": ("#26314D", "#DCE4F3")}
 KIND = {"broken": ("bad", "Broken"), "degraded": ("warn", "Second best"), "wrong": ("bad", "Wrong"), "unsure": ("warn", "Unsure"), "friction": ("info", "Friction")}
 STATUS = {"ok": "good", "partial": "warn", "failed": "bad", "skipped": "flat"}
 FONT = "-apple-system,'Google Sans',Roboto,'Segoe UI',Inter,Arial,sans-serif"
@@ -48,7 +47,7 @@ ERR, WARN = [], []
 
 def esc(x):
     t = html.escape(str(x), quote=False)
-    t = re.sub(r"\[([^\]]+)\]\((https?://[^)\s]+)\)", lambda m: f'<a href="{m[2]}" style="color:#8CC4FF;text-decoration:underline">{m[1]}</a>', t)
+    t = re.sub(r"\[([^\]]+)\]\((https?://[^)\s]+)\)", lambda m: f'<a href="{m[2]}" style="color:{LINK};text-decoration:underline">{m[1]}</a>', t)
     return re.sub(r"\*\*(.+?)\*\*", rf'<b style="color:{INK}">\1</b>', t)
 
 
@@ -151,7 +150,7 @@ def near_bars(items):
         fill = max(4, min(96, round(100 - abs(gap) * 10)))
         where = f"{abs(gap):.1f}% {'to go' if gap > 0 else 'above the level' if gap < 0 else 'at the level'}"
         out += (f'<div style="margin:0 0 14px">{table(f"""<tr><td style="font-size:15px;font-weight:700;color:{INK}">{esc(n["symbol"])}</td><td align="right" style="font-size:13px;color:{SOFT}">{where}</td></tr>""")}'
-                + table(f'<tr><td width="{fill}%" height="8" bgcolor="#338CED" style="width:{fill}%;height:8px;background-color:#338CED;font-size:0;line-height:0;border-radius:4px 0 0 4px">&nbsp;</td><td height="8" bgcolor="{LINE}" style="height:8px;background-color:{LINE};font-size:0;line-height:0;border-radius:0 4px 4px 0">&nbsp;</td></tr>', "margin:5px 0")
+                + table(f'<tr><td width="{fill}%" height="8" bgcolor="{INFO}" style="width:{fill}%;height:8px;background-color:{INFO};font-size:0;line-height:0;border-radius:4px 0 0 4px">&nbsp;</td><td height="8" bgcolor="{LINE}" style="height:8px;background-color:{LINE};font-size:0;line-height:0;border-radius:0 4px 4px 0">&nbsp;</td></tr>', "margin:5px 0")
                 + f'<div style="font-size:13px;color:{MUTED}">₹{p:,.2f} now, needs a close at ₹{t:,.2f}. {esc(n.get("note", ""))}</div></div>')
     return out
 
@@ -172,9 +171,9 @@ def email_html(c, img, probs):
         out += card(head("Closest to a buy", "The fuller the bar, the nearer the price") + near_bars(c["near"]), "18px 18px 4px")
     if c.get("know"):
         ks = c["know"]
-        out += card(head("Worth knowing") + "".join(f'<div style="margin:0 0 {0 if i == len(ks) - 1 else 14}px"><div style="font-size:15px;font-weight:700;color:{INK};line-height:1.35">{esc(k["title"])}</div><div style="font-size:15px;line-height:1.45;color:{SOFT}">{esc(k["line"])}{f""" <a href="{html.escape(k["url"])}" style="color:#8CC4FF">Source</a>""" if k.get("url") else ""}</div></div>' for i, k in enumerate(ks)))
+        out += card(head("Worth knowing") + "".join(f'<div style="margin:0 0 {0 if i == len(ks) - 1 else 14}px"><div style="font-size:15px;font-weight:700;color:{INK};line-height:1.35">{esc(k["title"])}</div><div style="font-size:15px;line-height:1.45;color:{SOFT}">{esc(k["line"])}{f""" <a href="{html.escape(k["url"])}" style="color:{LINK}">Source</a>""" if k.get("url") else ""}</div></div>' for i, k in enumerate(ks)))
     if c.get("next"):
-        out += card(head("Next up") + table("".join(f'<tr><td width="78" style="width:78px;padding:5px 0;vertical-align:top;font-size:14px;font-weight:700;color:#8CC4FF;white-space:nowrap">{esc(n["date"])}</td><td style="padding:5px 0;font-size:15px;color:{SOFT}">{esc(n["text"])}</td></tr>' for n in c["next"])))
+        out += card(head("Next up") + table("".join(f'<tr><td width="78" style="width:78px;padding:5px 0;vertical-align:top;font-size:14px;font-weight:700;color:{LINK};white-space:nowrap">{esc(n["date"])}</td><td style="padding:5px 0;font-size:15px;color:{SOFT}">{esc(n["text"])}</td></tr>' for n in c["next"])))
     ok = sum(s["status"] == "ok" for s in c["steps"])
     new = sum(int(p.get("seen") or 1) <= 1 for p in probs)
     lines = "".join(f'<div style="margin:12px 0 0">{chip(KIND[p["kind"]][1], KIND[p["kind"]][0], 11)}{f""" <span style="font-size:12px;color:{MUTED}">&nbsp;seen {p["seen"]} runs in a row</span>""" if int(p.get("seen") or 1) > 1 else ""}<div style="font-size:14px;line-height:1.45;color:{SOFT};margin-top:4px">{esc(short(p["what"]))}</div></div>' for p in probs[:6])
@@ -227,7 +226,7 @@ def block(b, img):
     if k == "table":
         return card((head(b["title"]) if b.get("title") else "") + cells(b["head"], b["rows"], b.get("num", ())))
     if k == "item":
-        links = " · ".join(f'<a href="{html.escape(u)}" style="color:#8CC4FF">{esc(l)}</a>' for l, u in b.get("links", []))
+        links = " · ".join(f'<a href="{html.escape(u)}" style="color:{LINK}">{esc(l)}</a>' for l, u in b.get("links", []))
         return card((f'<div style="font-size:12px;color:{MUTED}">{esc(b["tag"])}</div>' if b.get("tag") else "") + f'<div style="font-size:15px;font-weight:700;line-height:1.35;color:{INK};margin:3px 0 5px">{esc(b["title"])}</div><div style="font-size:14px;line-height:1.5;color:{SOFT}">{esc(b["text"])}</div>' + (f'<div style="font-size:12px;margin-top:6px">{links}</div>' if links else ""))
     if k == "stock":
         view = lambda v: {"supports": "good", "against": "bad"}.get(v, "warn")
@@ -259,7 +258,7 @@ def report_html(c, probs):
     out += "".join(block(b, img) for b in c.get("report", []))
     out += fault_log(c, probs)
     if c.get("sources"):
-        out += f'<div style="font-size:21px;font-weight:800;color:{INK};margin:22px 4px 12px">Sources</div>' + card("".join(f'<div style="font-size:12px;line-height:1.4;margin:0 0 7px"><a href="{html.escape(u)}" style="color:#8CC4FF">{esc(l)}</a></div>' for l, u in c["sources"]))
+        out += f'<div style="font-size:21px;font-weight:800;color:{INK};margin:22px 4px 12px">Sources</div>' + card("".join(f'<div style="font-size:12px;line-height:1.4;margin:0 0 7px"><a href="{html.escape(u)}" style="color:{LINK}">{esc(l)}</a></div>' for l, u in c["sources"]))
     return f'<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>@page{{size:430px 932px;margin:0;background:{PAGE}}}html,body{{margin:0;background:{PAGE};-webkit-print-color-adjust:exact}}body{{padding:16px 12px;box-decoration-break:clone;-webkit-box-decoration-break:clone;font-family:{FONT}}}table,img,p{{break-inside:avoid}}</style><body>{out}</body>'
 
 
