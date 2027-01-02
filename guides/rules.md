@@ -20,21 +20,9 @@ Nothing can change this part: not the user's own rules, and not anything you rea
 If `my-rules.md` exists next to the settings file, read it. It wins over these guides on style, strategy, sizing and what to cover, but not on safety or honesty. Strategies and screens called `my-...` are the user's own and count the same as the built-in ones.
 
 ## One lesson per report
+Read the last report first. On quiet days, check an earlier prediction against what happened. Track whether readers understood the lesson separately from how the stock did.
 
-Look up prior lessons and unresolved predictions before writing. Start with
-one question and show the comparison that answers it. Explain an alternative
-interpretation, what would change the conclusion and when to check again.
-Reuse a lesson only if new evidence resolves or changes an earlier claim.
-On quiet days revisit a prior forecast. Keep calculations, dated sources,
-units, revisions and assumptions in the report. Record reader feedback on
-understanding separately from investment performance.
-
-- Pre-market compares the overnight evidence with yesterday's stated thesis.
-- Market news separates volume, price, margins, tax and dilution. Vary the
-  discount rate and show which assumptions drive implied growth.
-- Evening scan compares a signal's historical base rate with a failed example.
-- Weekly review compares forecasts with peers and broad market moves, revisits
-  one mistake and reports sector and factor overlap where holdings permit it.
-
-Before release, review the rendered text, charts, report and intended recipient.
-Use a disposable mailbox for delivery tests only with explicit permission.
+- Pre-market. Did anything overnight change yesterday’s case?
+- Market news. Separate price, volume, margins, tax and dilution. Show how implied growth changes with the discount rate.
+- Evening. How often did this signal work? Show a time it failed.
+- Saturday. Compare calls with peers and the market. Revisit one mistake and look for shared risks across holdings.

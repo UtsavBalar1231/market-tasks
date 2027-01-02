@@ -24,77 +24,30 @@ This list is how the tool gets better, so be fussy. Use `runlog.py add` as soon 
 
 Say what happened, what it did to this email, what you used instead, and a fix somebody could act on. If the look back shows the same problem, use the same key. A smooth day still has two or three of these. If you have none, look again.
 
-## Build an auditable email
+## What backs up each number?
 
-Use a fresh working folder for each run. The evening [example](examples/B.json)
-uses invented observations and a simulated portfolio. A build with
-`"fixture": true` can be previewed locally only. For an offline preview, run
-`python3 /path/to/scripts/example.py` in an empty directory with Matplotlib
-installed. Real reports require a new content file and current evidence.
+Use the [evening scan](examples/B.json) as a guide. Its companies are invented and `fixture` prevents delivery. Start a fresh folder for each real run.
 
-1. Number the steps with integer `id` values starting at 1. Use distinct names.
-   Give partial, failed and skipped steps an explanation. Leave no machine
-   section blank. Use the literal `none` where the skill permits it.
-2. List each source as a label and URL in `sources`. Give every observation
-   a stable key in `observations`. Record `instrument`, `metric`, `value`,
-   `unit`, `url`, `page` (or row locator), `period`, `revision`, `published`
-   and `retrieved` with timezone. Use `basis` of `consolidated`, `standalone`
-   or `market`, and `kind` of `filing`, `news`, `quote`, `scan`, `estimate`
-   or `derived`. Report time is the evidence cutoff in IST.
-3. Cite observations with a list of keys in `refs` at the top level for the
-   verdict and reason, then on each tile, chart, watchlist item, lesson, news
-   item, event, position, manually written move and substantive report block.
-   Include source values for every number, including moving average windows.
-   Express percentages in percentage points. Put the cited source value in the
-   displayed unit. For derived observations include two observation keys in
-   `inputs` and an `op` of `difference`, `ratio` or `percent` (100 times ratio).
-   Inputs must have matching instrument, period, basis and units. Split claims
-   into small blocks so a reader can check each one.
-4. Teach one concept. Ask a question in the first `know` title and explain
-   the observation in its line. Use the same references in `lesson`, with
-   a stable concept `id`, `instrument`, `prior`, `alternative`, `invalidation`,
-   `test` and a future ISO `follow_up` date. Review earlier records in
-   `history.json`. Revisit a concept only with new evidence. Explain what
-   changed and close outstanding questions before starting more.
-5. Review the exact text, charts, report and addressee. Validation checks
-   references, numeric agreement within each block and supported arithmetic.
-   It cannot authenticate filings, interpret a chart or verify that prose
-   faithfully explains a number. Withhold unsupported claims.
+- Give each step a distinct name and number the `id` fields from 1. Write `none` where an empty machine section is allowed.
+- List each source as a label and URL. Give each figure a key in `observations`. Record the instrument, metric, value, unit, period, accounting basis, revision, URL and page or row. Include time zones for publication and retrieval. The report time in IST is the cutoff.
+- Use `refs` to link each block to its observations. Top-level references cover the verdict and reason. Include figures such as the number of days in a moving average. Use the units shown to the reader.
+- For a calculation, set `kind` to `derived`, give two observation keys in `inputs` and use `difference`, `ratio` or `percent` for `op`. Compare the same instrument, period, basis and units.
+- Ask the lesson question in the first Worth knowing title. Use the same references in `lesson`. Give it an ID, say what you expected, what else could explain it, what would change your mind and when to check. Revisit it only with fresh evidence.
 
-Pre-market should test yesterday's thesis against overnight news. Evening
-should explain a signal's base rate and a failure. In market news, separate
-price, volume, margin, tax and dilution effects and test several discount
-rates. On Saturday, compare old forecasts to peers, separate market moves
-from selection and revisit one mistake. Include sector and common-factor
-overlap if holdings are available.
+## Calls
 
-## Actions and positions
+For the evening scan, carry pending and open calls from the last delivered ledger into `positions`. Update them from `open_calls.json`. Use the actual simulated fill and keep the original stop. A new buy must match today's `triggers.json` and cannot exceed its size. Use an empty list if there are no positions.
 
-For task B, supply `positions` even on a quiet day. Copy existing calls from
-the delivered ledger, update them from `open_calls.json` and include any
-new pending buys from the current `triggers.json`. Match the selected
-strategy, sector (the scan's industry), date, bucket, entry and stop. A new
-allocation cannot exceed the scanner's size. Preserve the original stop after
-a revision. For an open call use the simulated fill and recalculated size.
-Use the example's field names. Omit `machine.LEDGER`, position `t1`, matching
-stock `levels` and BUY/HOLD move `line` to generate them automatically.
-Supplied copies must agree. The ledger appends initial stop and sector to
-the original nine columns.
+Let the builder fill in the ledger, 2R, stock levels and the lines for BUY, HOLD and RAISE STOP. If you supply them, they must agree. Use PENDING for a call still waiting, EXIT for a closed call and CANCEL for a cancelled one.
 
-For each new buy, GO or accumulation, cite the actual filing for that symbol
-and include the example's `checks` on the position (task B) or on the move
-and stock report (other tasks). Only mark a check true after confirming it.
-Run `mscan.py scan` before action checks for B and C. Task C needs the
-same filing URL, timestamp, revision and accounting basis, matching session
-and no review gaps in today's `longterm.json`. Leave C moves unsized.
-Only B may supply stock levels. A GO needs a delivered pending call and
-its line must match `Near ₹ENTRY. Stop ₹STOP. Allocate SIZE%.` exactly.
-Keep all new swing calls on watch until the revised simulation is reviewed.
-Use PENDING for a previously delivered pending call, HOLD or RAISE STOP for
-an open one, EXIT for closed and CANCEL for cancelled.
-If evidence is missing, use a watch-only verdict without levels and log why.
+Before a buy, GO or accumulation, cite the filing and confirm every check shown in the example. Put checks on evening positions, otherwise on the move and stock report. Run `mscan.py scan` for evening and market news. A long-term idea needs a matching filing and no gaps in today's `longterm.json`. Leave it unsized. A morning GO must match a delivered pending call exactly, including the line `Near ₹ENTRY. Stop ₹STOP. Allocate SIZE%.`
 
 ## Send it
 
-Follow [the delivery procedure](delivery.md) for every export or send.
-Building a preview does not confirm delivery.
+Check the recipient, text, charts, sources and report yourself. The builder can check arithmetic but can't tell whether a filing supports your interpretation. Keep the run folder until delivery is settled. Use the ID in `out/run-id.txt` for every step, including retries.
+
+1. Check `mail.py status ID`. When ready, run `mail.py approve ID`.
+2. **File.** Run `mail.py export ID NEW_DIRECTORY`. Give the reader the exported preview and report. Only a verified copy enters history.
+3. **Gmail.** Draft from `out/send.json`. Check the actual recipient, attachments and inline images. Check Sent for an earlier attempt. Run `mail.py send-ready ID` and send once only if it succeeds. Record the provider's sent message ID with `mail.py delivered ID MESSAGE_ID`.
+
+If the outcome is unclear, check Sent before doing anything else. On confirmed failure use `mail.py failed ID "reason"`. Only after ruling out a sent or in-flight message, run `mail.py retry ID --verified-unsent` and repeat the Gmail step with the same draft. Keep the [same history](data.md#preserving-local-history) across runs.

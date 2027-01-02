@@ -1,11 +1,6 @@
 """Local delivery journal. Only a provider receipt or a successful export commits a report."""
-import contextlib
-import datetime as dt
-import hashlib
-import json
+import contextlib, datetime as dt, hashlib, json, sqlite3, uuid
 from pathlib import Path
-import sqlite3
-import uuid
 
 import config
 
@@ -21,18 +16,21 @@ CREATE TABLE IF NOT EXISTS events(
 CREATE INDEX IF NOT EXISTS by_run ON events(run,seq);
 CREATE UNIQUE INDEX IF NOT EXISTS receipt ON events(detail) WHERE state='delivered';
 CREATE UNIQUE INDEX IF NOT EXISTS sent_once ON events(run) WHERE state='delivered';
+CREATE VIEW IF NOT EXISTS latest AS
+    SELECT runs.*, seq, state, detail FROM runs JOIN events ON events.run=runs.id
+    WHERE seq=(SELECT max(seq) FROM events WHERE run=runs.id);
 """
 
 
 @contextlib.contextmanager
-def journal():
+def journal(write=True):
     path = Path(config.home("history", "journal.sqlite3"))
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with contextlib.closing(sqlite3.connect(path, timeout=20)) as db, db:
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys=ON")
         db.executescript(SCHEMA)
-        db.execute("BEGIN IMMEDIATE")
+        if write: db.execute("BEGIN IMMEDIATE")
         yield db
 
 
@@ -60,14 +58,6 @@ def generate(content, files):
     return run
 
 
-def current(db, run):
-    row = db.execute("""SELECT runs.*, state, detail FROM runs JOIN events ON runs.id=events.run
-                        WHERE id=? ORDER BY seq DESC LIMIT 1""", (run,)).fetchone()
-    if row is None:
-        raise ValueError("Unknown run ID")
-    return row
-
-
 def verify(row):
     if (row["channel"], row["recipient"]) != (config.get("delivery"), config.get("email")):
         raise ValueError("Delivery settings changed since the build")
@@ -85,8 +75,9 @@ def confirm(db, run, receipt):
 
 def transition(run, command, detail=""):
     """Send is an external operation. Authorize a single attempt before calling the provider."""
-    with journal() as db:
-        row = current(db, run)
+    with journal(command != "status") as db:
+        row = db.execute("SELECT * FROM latest WHERE id=?", (run,)).fetchone()
+        if not row: raise ValueError("Unknown run ID")
         state, channel = row["state"], row["channel"]
         if command == "status":
             return {key: row[key] for key in ("id", "day", "task", "subject", "channel", "recipient", "state", "detail")}
@@ -97,11 +88,9 @@ def transition(run, command, detail=""):
         if command == "approve" and state == "generated":
             verify(row)
             # Two workers can build the same content, but only one may dispatch it.
-            duplicate = db.execute("""SELECT r.id FROM runs r JOIN events e ON e.run=r.id
-                WHERE r.day=? AND r.task=? AND r.subject=? AND r.body=? AND r.channel=?
-                  AND r.recipient=? AND r.id!=? AND e.state IN ('approved','sending','failed','delivered')
-                  AND e.seq=(SELECT max(seq) FROM events WHERE run=r.id)""",
-                tuple(row[k] for k in ("day", "task", "subject", "body", "channel", "recipient", "id"))).fetchone()
+            duplicate = db.execute("""SELECT id FROM latest WHERE day=:day AND task=:task
+                AND subject=:subject AND body=:body AND channel=:channel AND recipient=:recipient
+                AND id!=:id AND state!='generated'""", dict(row)).fetchone()
             if duplicate:
                 raise ValueError(f"Already approved or sent as {duplicate[0]}")
             event(db, run, "approved")
@@ -138,7 +127,7 @@ def transition(run, command, detail=""):
             confirm(db, run, "file:" + str(dest))
         else:
             raise ValueError(f"Cannot {command} a {channel} run in state {state}")
-        return current(db, run)["state"]
+        return db.execute("SELECT state FROM latest WHERE id=?", (run,)).fetchone()[0]
 
 
 def import_sent(day, task, subject, body, provider_id=""):
@@ -147,17 +136,13 @@ def import_sent(day, task, subject, body, provider_id=""):
     run = "import-" + hashlib.sha256(identity.encode()).hexdigest()
     receipt = "gmail:" + provider_id if provider_id else run
     with journal() as db:
-        same = db.execute("""SELECT r.id, e.detail FROM runs r JOIN events e ON r.id=e.run
-            WHERE e.state='delivered' AND (e.detail=? OR
-            (r.day=? AND r.task=? AND r.subject=? AND trim(r.body, char(13)||char(10)||' ')=?))""",
-            (receipt, day, task, subject, body.strip())).fetchone()
-        if same:
+        fields = (day, task, subject, body.strip())
+        match = "day=? AND task=? AND subject=? AND trim(body, char(13)||char(10)||' ')=?"
+        if db.execute(f"SELECT 1 FROM latest WHERE state='delivered' AND (detail=? OR ({match}))",
+                      (receipt, *fields)).fetchone():
             return False
-        attempt = db.execute("""SELECT r.id FROM runs r JOIN events e ON r.id=e.run
-            WHERE r.day=? AND r.task=? AND r.subject=? AND r.channel='gmail'
-              AND trim(r.body, char(13)||char(10)||' ')=? AND e.state IN ('sending','failed')
-              AND e.seq=(SELECT max(seq) FROM events WHERE run=r.id)
-            ORDER BY e.seq DESC LIMIT 1""", (day, task, subject, body.strip())).fetchone()
+        attempt = db.execute(f"""SELECT id FROM latest WHERE {match} AND channel='gmail'
+            AND state IN ('sending','failed') ORDER BY seq DESC LIMIT 1""", fields).fetchone()
         if attempt:
             run = attempt[0]
         else:
@@ -168,9 +153,9 @@ def import_sent(day, task, subject, body, provider_id=""):
 
 
 def delivered(since):
-    with journal() as db:
-        return db.execute("""SELECT id, day, task, subject, body, content FROM runs
-            JOIN events ON id=run WHERE state='delivered' AND day>=? ORDER BY day, seq""",
+    with journal(write=False) as db:
+        return db.execute("""SELECT id, day, task, subject, body, content FROM latest
+            WHERE state='delivered' AND day>=? ORDER BY day, seq""",
             (since.isoformat(),)).fetchall()
 
 
@@ -178,8 +163,7 @@ def snapshot(path):
     """Create a consistent SQLite backup, with a separate checksum for transfer."""
     path = Path(path)
     path.touch(mode=0o600, exist_ok=False)
-    with journal() as db, contextlib.closing(sqlite3.connect(path)) as backup:
-        db.commit()
+    with journal(write=False) as db, contextlib.closing(sqlite3.connect(path)) as backup:
         db.backup(backup)
     return checksum(path)
 

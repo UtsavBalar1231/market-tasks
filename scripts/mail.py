@@ -326,7 +326,9 @@ def check(c, probs):
         return
     if c["task"] not in NAMES:
         ERR.append("task must be A, B, C or D"); return
-    if os.path.exists("history.json"):
+    if not os.path.exists("history.json"):
+        ERR.append("the look back was not done: run history.py digest first (step 1)")
+    else:
         try:
             with open("history.json", encoding="utf-8") as fh:
                 digest = json.load(fh)
@@ -352,11 +354,10 @@ def check(c, probs):
     for n in c.get("next", []): cap(n["text"], 8, "next")
     if not c.get("charts"): ERR.append("an email needs at least one chart")
     if not c.get("report"): ERR.append("report is empty: the full analysis belongs there")
-    total = sum(words(x) for x in [c["verdict"]["text"], c["why"]] + [m["line"] for m in c.get("moves", [])] + [x["title"] for x in c.get("charts", [])] + [n.get("note", "") for n in c.get("near", [])] + [k["title"] + " " + k["line"] for k in c.get("know", [])] + [n["text"] for n in c.get("next", [])])
+    total = sum(words(x) for x in [c["verdict"]["text"], c["why"]] + [m.get("line", "") for m in c.get("moves", [])] + [x["title"] for x in c.get("charts", [])] + [n.get("note", "") for n in c.get("near", [])] + [k["title"] + " " + k["line"] for k in c.get("know", [])] + [n["text"] for n in c.get("next", [])])
     total += words((c.get("lesson") or {}).get("test", ""))
     if total > BUDGET[c["task"]]: ERR.append(f"the email is {total} words, the limit is {BUDGET[c['task']]}")
     if len(c["steps"]) != STEPS[c["task"]]: ERR.append(f"steps has {len(c['steps'])} entries; task {c['task']} has {STEPS[c['task']]}: report every one")
-    if not os.path.exists("history.json"): ERR.append("the look back was not done: run history.py digest first (step 1)")
     for s in c["steps"]:
         if s.get("status") not in STATUS: ERR.append(f"step {s.get('name')}: status must be {', '.join(STATUS)}")
         elif s["status"] != "ok" and not s.get("note"): ERR.append(f"step {s['name']} is {s['status']}: say why in note")
@@ -421,7 +422,7 @@ def build(path):
     Path("out/preview.html").write_text('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><body style="margin:0;background:' + PAGE + '">' + view, encoding="utf-8")
     run = delivery.generate(c, ["out/send.json", "out/email.txt", "out/email.html", "out/preview.html", rep, *img.files])
     Path("out/run-id.txt").write_text(run, encoding="utf-8")
-    print(f"Run {run} generated. Follow guides/delivery.md before sending or exporting.")
+    print(f"Run {run} generated. See guides/email.md before sending or exporting.")
     print(f"BUILT. Email {len(h) // 1000} KB, {len(img.files)} charts, report {os.path.getsize(rep) // 1000} KB, {len(probs)} problems logged")
     print(Path("out/send.json").read_text(encoding="utf-8"))
     return run

@@ -259,10 +259,12 @@ class Email(unittest.TestCase):
         self.c["know"][0]["url"] = "javascript:alert(1)"; self.assertIn("link", self.errors())
 
     def test_gmail_safe_and_escaped(self):
+        self.assertEqual(self.errors(), "")
         self.c["moves"][0]["line"] = "<script>alert(1)</script>"; h = mail.email_html(self.c, mail.Images(True), [])
         self.assertIsNone(re.search(r"background\s*:", h)); self.assertNotIn("<script", h); self.assertNotIn("<svg", h)
 
     def test_next_run_can_read_the_email(self):
+        self.assertEqual(self.errors(), "")
         t = mail.email_text(self.c, [{"kind": "broken", "key": "x-late", "what": "a | b", "auto": False}])
         p = history.sections(t); self.assertEqual(len(history.table(p["LEDGER"])), 2); self.assertEqual(history.table(p["RUN LOG"])[0][1], "x-late")
 

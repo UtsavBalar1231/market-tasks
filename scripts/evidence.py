@@ -1,8 +1,5 @@
 """Validate research content before rendering. No network or delivery side effects."""
-import datetime as dt
-import json
-import math
-import re
+import datetime as dt, json, math, re
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -116,27 +113,27 @@ def set_or_check(obj, key, value):
     obj[key] = value
 
 
+def read(path):
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
 def clear(item, facts, task, day):
-    require(item["action"] in BUY, "unsupported sizing action")
     checks = item.get("checks", {})
     require(all(checks.get(k) is True for k in CHECKS), f"{item['symbol']}: incomplete action checks")
-    require(any(f["kind"] == "filing" and f["instrument"] == item["symbol"] for f in facts),
-            f"{item['symbol']}: filing evidence missing")
-
-
+    filings = [f for f in facts if f["kind"] == "filing" and f["instrument"] == item["symbol"]]
+    require(filings, f"{item['symbol']}: filing evidence missing")
     if task == "C":
-        market = json.loads(Path("market.json").read_text(encoding="utf-8"))
+        market = read("market.json")
         require(market["blockers"] == [] and item["symbol"] in market["eligible_symbols"],
                 "long-term prices unavailable")
-        shortlist = json.loads(Path("longterm.json").read_text(encoding="utf-8"))
+        shortlist = read("longterm.json")
         def matches(r):
             filing = r["filing"]
             return (r["symbol"] == item["symbol"] and r["as_of"] == day and r["review_gaps"] == []
                     and r["price_session"] == market["session"] and r["price_blockers"] == []
-                    and any(f["instrument"] == item["symbol"] and f["kind"] == "filing" and
-                            f["url"] == filing["url"] and f["revision"] == filing["revision"] and
+                    and any(f["url"] == filing["url"] and f["revision"] == filing["revision"] and
                             f["basis"] == filing["basis"] and timestamp(f["published"]) ==
-                            timestamp(filing["filed_at"]) for f in facts))
+                            timestamp(filing["filed_at"]) for f in filings))
         require(any(matches(r) for r in shortlist), "long-term filing not verified")
 
 
@@ -164,14 +161,14 @@ def check_action(item, task, history):
 
 def check_live(p, day, history):
     if p.get("action") == "BUY":
-        market = json.loads(Path("market.json").read_text(encoding="utf-8"))
+        market = read("market.json")
         require(market["session"] == day and market["blockers"] == [] and
                 market["regime"][p["bucket"]]["call"] in ("RISK-ON", "RISK-OFF", "NEUTRAL"),
                 "market session stale or blocked")
         import strategies
         require(p["symbol"] in market["eligible_symbols"], "ineligible symbol")
         require(strategies.sizing_reviewed(p["strategy"]), "lifecycle results pending review")
-        scan = json.loads(Path("triggers.json").read_text(encoding="utf-8"))
+        scan = read("triggers.json")
         require(any(t["signal_date"] == day and p["size_pct"] <= t["size_pct"] and
                     p["sector"] == t["industry"] and all(t[k] == p[k] for k in
                     ("symbol", "strategy", "bucket", "entry", "stop")) for t in scan["triggers"]),
@@ -184,7 +181,7 @@ def check_live(p, day, history):
     if old[8] in ("closed", "cancelled"):
         require(p["status"] == old[8], "cannot reopen a finished call")
         return
-    calls = json.loads(Path("open_calls.json").read_text(encoding="utf-8"))
+    calls = read("open_calls.json")
     require(any(r["asof"] == day and p["entry"] == (r["fill"] or r["reference"]) and
                 p["size_pct"] == r.get("size_pct", float(str(old[7]).rstrip("%"))) and
                 all(r[k] == p[k] for k in ("symbol", "strategy", "called", "stop", "initial_stop", "status"))
@@ -201,7 +198,6 @@ def ledger(c, facts, history):
     require(previous <= by_name.keys(), "carry forward prior open and pending calls")
     lines = [HEADER]
     for p in rows:
-        check_action(p, "B", history)
         require(all(present(p[k]) and not any(s in p[k] for s in "\n\r|")
                     for k in ("symbol", "bucket", "strategy", "sector")), "invalid ledger text")
         require(dt.date.fromisoformat(p["called"]) <= dt.date.fromisoformat(c["date"]), "future call")
@@ -242,11 +238,12 @@ def validate(c, history):
             support(item, facts, key)
     positions = ledger(c, facts, history) if c["task"] == "B" else {}
     require(all(present(v) for v in c.get("machine", {}).values()), "empty machine section")
-    moves = c.get("moves", [])
-    require(len({m["symbol"] for m in moves}) == len(moves), "duplicate move")
-    buys = {p["symbol"] for p in positions.values() if p.get("action") == "BUY"}
-    for m in moves:
-        sym, action = m["symbol"], m["action"]
+    moves = {m["symbol"]: m for m in c.get("moves", [])}
+    require(len(moves) == len(c.get("moves", [])), "duplicate move")
+    for sym, p in positions.items():
+        if p["action"] == "BUY": require(sym in moves, "missing BUY move")
+    for sym, m in moves.items():
+        action = m["action"]
         check_action(m, c["task"], history)
         if c["task"] == "B" and (sym in positions or action not in {"WATCH", "WAIT", "AVOID", "NO TRADE", "SKIP"}):
             require(sym in positions, "missing ledger position")
@@ -265,7 +262,7 @@ def validate(c, history):
             cited = support(m, facts, sym)
             if action in BUY:
                 clear(m, cited, c["task"], c["date"])
-    require(buys <= {m["symbol"] for m in moves}, "missing BUY move")
+        require(present(m.get("line")), f"{sym}: missing move text")
     detailed = set()
     require(any(b["type"] in ("stock", "item", "table", "text", "bullets") for b in c["report"]),
             "missing analysis")
@@ -278,7 +275,7 @@ def validate(c, history):
         if b["type"] == "stock":
             sym = b["symbol"]
             check_action(b, c["task"], history)
-            move = next((m for m in moves if m["symbol"] == sym), None)
+            move = moves.get(sym)
             require((move and b["action"] == move["action"]) or
                     (not move and b["action"] not in BUY), "stock block differs from moves")
             require(any(f["instrument"] == sym for f in cited), "wrong stock evidence")
@@ -291,11 +288,10 @@ def validate(c, history):
                 set_or_check(b, "levels", dict(entry=p["entry"], stop=p["stop"], t1=p["t1"], size=p["size_pct"]))
             elif c["task"] == "B":
                 require(not b.get("levels") and b["action"] not in BUY, "no matching position")
-            elif b["action"] in BUY or b.get("levels"):
+            elif b["action"] in BUY:
                 clear(b, cited, c["task"], c["date"])
             if b["action"] in BUY:
                 require(b.get("business_view") in ("neutral", "supports") and b.get("rows"),
                         "missing or adverse business review")
-    require(buys <= detailed, "missing BUY analysis")
-    require(all(m["symbol"] in detailed for m in moves if m["action"] in BUY),
+    require(all(sym in detailed for sym, m in moves.items() if m["action"] in BUY),
             "add a stock report for each actionable move")

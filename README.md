@@ -25,29 +25,9 @@ The companies and prices in these pictures are invented.
 
 The email takes about half a minute to read, and the long version is attached as a PDF. At the bottom you will find everything that went wrong in that run, like a site that didn't answer or a number that couldn't be confirmed. Every run reads the earlier emails first, so it knows what it told you last week.
 
-## Local research preview
+For an offline example, run `python3 /path/to/ChartMunshi/scripts/example.py` in an empty folder with Matplotlib installed. Open `out/preview.html`. Chrome or Chromium makes the PDF. Without either you get HTML. See [how to send it](guides/email.md#send-it).
 
-This branch keeps the published labels for reference. New swing calls stay
-watch-only pending review of the revised trading rules and evidence.
-Building an email creates a preview. Only a confirmed delivery or verified
-file export enters the [history](guides/delivery.md).
-
-From the repository root on Linux, try the invented example offline.
-
-```sh
-python3 -m venv .venv
-. .venv/bin/activate
-python -m pip install numpy matplotlib
-python -m unittest discover tests
-root="$PWD"
-preview=$(mktemp -d)
-(cd "$preview" && python "$root/scripts/example.py")
-echo "$preview/out/preview.html"
-```
-
-Chrome or Chromium enables PDF output. Otherwise the report is HTML.
-Install PyTorch for the [long-history research tests](research/README.md).
-See the [email schema](guides/email.md) before building your own report.
+New swing calls stay on watch until the revised backtest has been reviewed. The published labels describe the earlier simulation.
 
 ## Install
 

@@ -36,7 +36,7 @@ Every run starts with this, because open calls, ideas and old mistakes carry ove
 
 ## Preserving local history
 
-The private SQLite journal lives in `history/journal.sqlite3` beside the settings. Legacy text archives may include unsent builds. Import them only after checking delivery against Sent or an actual export. Follow [delivery.md](delivery.md) for approvals and receipts.
+The private SQLite journal lives in `history/journal.sqlite3` beside the settings. Legacy text archives may include unsent builds. Import them only after checking delivery against Sent or an actual export. See [Send it](email.md#send-it) for approvals and receipts.
 
 Run `history.py snapshot NEW_FILE` to back up the journal. Keep the printed checksum separately with a trusted copy. Use `history.py restore FILE SHA256` in an empty profile before resuming. Keep older snapshots private and reconcile newer sends before retries. The journal backup excludes settings, call replay storage and run directories. Back those up separately while idle.
 

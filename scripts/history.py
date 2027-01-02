@@ -9,7 +9,6 @@
 The archive is the history folder next to the user's config file. Only confirmed deliveries and imported sent items appear here. The digest is saved as history.json.
 """
 import datetime as dt, json, os, re, sys
-
 from pathlib import Path
 
 import config, delivery, runlog
@@ -153,40 +152,41 @@ def due_lessons(records, today):
                   key=lambda item: item["follow_up"])
 
 
+def report_state(es, verbose=False):
+    """The parts of the lookback that can change today's calls."""
+    out = {"run_ids": [e["id"] for e in es], "records": [e["content"] for e in es if e["content"]]}
+    for name, kind in (("LEDGER", "B"), ("IDEAS LEDGER", "C")):
+        latest = next((e for e in reversed(es) if e["kind"] == kind and name in e["parts"]), None)
+        out[name] = table(latest["parts"][name]) if latest else []
+        if verbose:
+            print(f"\n{name} ({latest['date'] if latest else 'none found'}): {len(out[name])} rows")
+            for r in out[name]: print("  " + " | ".join(r)[:260])
+    return out
+
+
 def check_digest(data, day):
-    """Reject stale or edited state before a report can rely on it."""
     days = data.get("days", 0)
     if type(days) is not int or not 30 <= days <= 36500 or data.get("as_of") != day:
         raise ValueError("Run history.py digest for the report date with at least 30 days")
-    es = emails(days)
-    if (data.get("run_ids") != [e["id"] for e in es] or
-            data.get("records") != [e["content"] for e in es if e["content"]]):
+    if any(data.get(k) != v for k, v in report_state(emails(days)).items()):
         raise ValueError("Delivery history changed, refresh history.py digest")
-    for name, kind in (("LEDGER", "B"), ("IDEAS LEDGER", "C")):
-        latest = next((e for e in reversed(es) if e["kind"] == kind and name in e["parts"]), None)
-        if data.get(name) != (table(latest["parts"][name]) if latest else []):
-            raise ValueError("Ledger changed, refresh history.py digest")
 
 
 def digest(days=60):
-    es = emails(days); out = {"emails": [(e["date"], e["kind"]) for e in es]}
-    out.update(days=days, as_of=str(dt.datetime.now(dt.timezone(dt.timedelta(hours=5, minutes=30))).date()),
-               run_ids=[e["id"] for e in es])
-    out["records"] = [e["content"] for e in es if e["content"]]
+    es = emails(days)
+    out = dict(days=days, as_of=str(dt.datetime.now(dt.timezone(dt.timedelta(hours=5, minutes=30))).date()),
+               emails=[(e["date"], e["kind"]) for e in es])
     print(f"LOOK BACK: {len(es)} earlier emails in {days} days" + (f", {es[0]['date']} to {es[-1]['date']}" if es else ". First run, or the archive is empty: fetch past emails and run history.py add"))
-    out["follow_ups_due"] = due_lessons(out["records"], dt.date.today())
-    for item in out["follow_ups_due"]:
-        print(f"  Follow-up due {item['follow_up']} {item['instrument']} ({item['id']}): {item['test']}")
     if not es:
         runlog.problem("No earlier emails were found, so this run has no memory of past calls", key="history-empty")
     latest = {k: [e for e in es if e["kind"] == k][-1] for k in "ABCD" if any(e["kind"] == k for e in es)}
     for k, e in latest.items():
         top = [x for x in e["text"].split("\n\n", 1)[-1].splitlines() if x.strip() and x.strip() not in HEADS and "BOTTOM LINE" not in x][:2]
         print(f"  last {NAMES[k]} {e['date']}: {' '.join(top)[:230]}")
-    for name, k in (("LEDGER", "B"), ("IDEAS LEDGER", "C")):
-        src = next((e for e in reversed(es) if e["kind"] == k and name in e["parts"]), None); rows = table(src["parts"][name]) if src else []
-        out[name] = rows; print(f"\n{name} ({src['date'] if src else 'none found'}): {len(rows)} rows")
-        for r in rows: print("  " + " | ".join(r)[:260])
+    out.update(report_state(es, verbose=True))
+    out["follow_ups_due"] = due_lessons(out["records"], dt.date.today())
+    for item in out["follow_ups_due"]:
+        print(f"  Follow-up due {item['follow_up']} {item['instrument']} ({item['id']}): {item['test']}")
     rec = next((e["parts"]["RECORD"][0] for e in reversed(es) if e["parts"].get("RECORD")), None); out["RECORD"] = rec
     print(f"\nRECORD: {rec or 'none yet'}")
     v = verdicts(es); changed = {s: x for s, x in v.items() if len({q[2] for q in x}) > 1}; out["verdicts"] = v
