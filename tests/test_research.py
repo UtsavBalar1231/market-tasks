@@ -90,7 +90,7 @@ class Engine(unittest.TestCase):
         d.delivered[-1, 2] = 50.
         score = delivery_up(d)[-1]
         self.assertTrue(torch.isnan(score[:2]).all())
-        self.assertAlmostEqual(float(score[2]), 1.)
+        self.assertTrue(torch.isnan(score[2]))  # a single recent observation is insufficient
 
     def test_luck_check_keeps_skill_and_rejects_noise(self):
         import gpu_test as G

@@ -25,8 +25,16 @@ class Data:
         return torch.cat([torch.full_like(x[:n], float("nan")), x[:-n]]) if n else x
 
     def sum(self, x, n):
-        c = torch.nan_to_num(x).double().cumsum(0); out = c.clone(); out[n:] -= c[:-n]; out[:n - 1] = float("nan")
-        return out.to(x.dtype)
+        # Bound double precision scratch space on wide panels.
+        out = torch.empty_like(x)
+        for a in range(0, x.shape[1], 512):
+            cols = slice(a, a + 512)
+            c = torch.nan_to_num(x[:, cols]).cumsum(0, dtype=torch.float64)
+            out[:n - 1, cols] = torch.nan
+            if n <= len(x):
+                out[n - 1, cols] = c[n - 1]
+                out[n:, cols] = c[n:] - c[:-n]
+        return out
 
     def mean(self, x, n): return self.sum(x, n) / n
 
@@ -53,7 +61,7 @@ class Data:
 
 def rank(x):
     """0 to 1 across the stocks that have a score that day."""
-    ok = ~torch.isnan(x); r = torch.where(ok, x, float("inf")).argsort(1).argsort(1).to(x.dtype)
+    ok = ~torch.isnan(x); r = torch.where(ok, x, float("inf")).argsort(dim=1, stable=True).argsort(1).to(x.dtype)
     return torch.where(ok, r / (ok.sum(1, keepdim=True) - 1).clamp(min=1), float("nan"))
 
 
@@ -79,7 +87,7 @@ def delivery_up(d):
     share = torch.where(valid, d.delivered / d.volume, 0.)
     def average(n):
         count = d.sum(valid.to(share.dtype), n)
-        return d.sum(share, n) / count
+        return (d.sum(share, n) / count).masked_fill(count * 5 < n * 4, torch.nan)
     return average(21) / average(252).clamp(min=1e-3)
 
 
