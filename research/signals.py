@@ -73,6 +73,16 @@ def season(d):
     return torch.stack([d.past(252 * y, 252 * y - 21) for y in range(1, 6)]).nanmean(0)
 
 
+def delivery_up(d):
+    """Compare observed delivery shares only. Missing files are not zero delivery."""
+    valid = (d.volume > 0) & (d.delivered >= 0) & (d.delivered <= d.volume) & torch.isfinite(d.volume)
+    share = torch.where(valid, d.delivered / d.volume, 0.)
+    def average(n):
+        count = d.sum(valid.to(share.dtype), n)
+        return d.sum(share, n) / count
+    return average(21) / average(252).clamp(min=1e-3)
+
+
 SIGNALS = {  # name: (score, the idea, where it comes from)
     "mom_6_1": (lambda d: d.past(126, 21), "6-month return, last month left out", "Jegadeesh and Titman 1993"),
     "mom_9_1": (lambda d: d.past(189, 21), "9-month return, last month left out", "Jegadeesh and Titman 1993"),
@@ -95,7 +105,7 @@ SIGNALS = {  # name: (score, the idea, where it comes from)
     "reversal_3y": (lambda d: -d.past(756, 252), "losers of the last 3 years, latest year left out", "De Bondt and Thaler 1985"),
     "same_month": (season, "did well in the coming calendar month in past years", "Heston and Sadka 2008"),
     "overnight": (lambda d: d.mean(torch.nan_to_num(d.open / d.lag(d.close, 1) - 1).clamp(-.3, .3), 21), "gained overnight last month", "Lou, Polk and Skouras 2019"),
-    "delivery_up": (lambda d: d.mean(torch.nan_to_num(d.delivered / d.volume), 21) / d.mean(torch.nan_to_num(d.delivered / d.volume), 252).clamp(min=1e-3), "more shares kept overnight than usual", "no good study found; data from 2003"),
+    "delivery_up": (delivery_up, "more shares kept overnight than usual", "no good study found; data from 2003"),
     "mom_calm": (lambda d: rank(d.past(252, 21)) + rank(-d.std(d.ret, 252)), "momentum and low volatility together", "the idea behind NSE's Alpha Low-Volatility 30 index"),
     "mom_high": (lambda d: rank(d.past(252, 21)) + rank(d.close / d.roll(d.high, 252, "max")), "momentum and nearness to the high together", "George and Hwang 2004"),
     "mom_no_lottery": (lambda d: rank(d.past(252, 21)) + rank(-d.roll(d.ret, 21, "max")), "momentum without last month's spikes", "Bali and others 2011"),

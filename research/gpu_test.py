@@ -55,22 +55,52 @@ def portfolio(P, pick, h, cost):
     return parts.mean(0)   # NaN until all h parts are running
 
 
+def mean_se(x, lag=3):
+    """Newey-West mean and standard error per series, preserving calendar gaps."""
+    ok = torch.isfinite(x)
+    n = ok.sum(0)
+    m = torch.where(ok, x, 0.).sum(0) / n.clamp(min=1)
+    e = torch.where(ok, x - m, 0.)
+    v = (e * e).sum(0)
+    for j in range(1, lag + 1):
+        v += 2 * (1 - j / (lag + 1)) * (e[j:] * e[:-j]).sum(0)
+    se = v.sqrt() / n.clamp(min=1)
+    # Apply the existing two-year minimum to each portfolio, not just its era.
+    varying = x.masked_fill(~ok, -torch.inf).amax(0) > x.masked_fill(~ok, torch.inf).amin(0)
+    valid = (n >= 24) & varying & torch.isfinite(se) & (se > 0) & torch.isfinite(m)
+    return m.masked_fill(~valid, torch.nan), se.masked_fill(~valid, torch.nan)
+
+
 def t_stat(x, lag=3):
-    """Newey-West t of each column's mean, ignoring months without data."""
-    ok = ~torch.isnan(x); n = ok.sum(0).clamp(min=2); m = torch.nansum(x, 0) / n; e = torch.where(ok, x - m, 0.0); v = (e * e).sum(0)
-    for j in range(1, lag + 1): v = v + 2 * (1 - j / (lag + 1)) * (e[j:] * e[:-j]).sum(0)
-    return m, m / (v.clamp(min=1e-12) / n / n).sqrt()
+    m, se = mean_se(x, lag)
+    return m, m / se
 
 
 def luck(x, draws, block=6, seed=7):
     """Adjusted p for each column: how often the best of all columns does this well when none has any skill. White's reality check in its
     studentised form, resampling blocks of about 6 months. This is the part that wants a GPU."""
-    T, J = x.shape; g = torch.Generator(device=x.device).manual_seed(seed); m, t = t_stat(x); e = torch.nan_to_num(x - m); se = (m / t).abs().clamp(min=1e-9); best = []
+    T, J = x.shape
+    g = torch.Generator(device=x.device).manual_seed(seed)
+    m, se = mean_se(x)
+    valid = torch.isfinite(m / se)
+    p = torch.ones(J, dtype=torch.float64, device=x.device)
+    if not valid.any():
+        return p
+    x, m, se = x[:, valid], m[valid], se[valid]
+    t = m / se
+    observed = torch.isfinite(x)
+    counts = observed.sum(0)
+    e = torch.where(observed, x - m, 0.)
+    best = []
     for a in range(0, draws, 1000):
         B = min(1000, draws - a); new = torch.rand(B, T, generator=g, device=x.device) < 1 / block; new[:, 0] = True; first = torch.randint(T, (B, T), generator=g, device=x.device)
         n = torch.arange(T, device=x.device).expand(B, T); began = torch.where(new, n, 0).cummax(1).values; i = (first.gather(1, began) + n - began) % T
-        w = torch.zeros(B, T, device=x.device, dtype=x.dtype).scatter_add_(1, i, torch.ones(B, T, device=x.device, dtype=x.dtype)); best.append((w @ e / T / se).max(1).values)
-    best = torch.cat(best); return torch.stack([(best >= v).double().mean() for v in t.split(1)]) if J < 50 else 1 - torch.searchsorted(best.sort().values, t.contiguous()).double() / len(best)
+        w = torch.zeros(B, T, device=x.device, dtype=x.dtype).scatter_add_(1, i, torch.ones(B, T, device=x.device, dtype=x.dtype)); best.append((w @ e / counts / se).max(1).values)
+    maxima = torch.cat(best).sort().values
+    if not torch.isfinite(maxima).all():
+        raise ValueError("Non-finite bootstrap maximum")
+    p[valid] = 1 - torch.searchsorted(maxima, t.contiguous()).double() / len(maxima)
+    return p
 
 
 def yearly(r):
