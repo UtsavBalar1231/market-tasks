@@ -6,26 +6,37 @@ Nothing here has been run on the full history yet. Every rule was written down f
 
 ## Running it
 
-You need Linux, Python 3.10 or newer, about 15 GB of disk, 32 GB of RAM and a night for the download. A graphics card speeds up the last step.
+You need Linux, Python 3.10 or newer, about 15 GB of disk, 32 GB of RAM and a night for the download. Use CPU first on machines with limited graphics memory.
 
 ```
 git clone https://github.com/UtsavBalar1231/chartmunshi && cd chartmunshi
 python3 -m venv ~/munshi && . ~/munshi/bin/activate
 pip install numpy matplotlib torch
-python3 -c "import torch; print(torch.cuda.get_device_name(0), 'sm_120' in torch.cuda.get_arch_list())"   # an RTX 50 card needs True here
 python3 -m unittest discover tests
 
 D=~/nse-history
-python3 research/download.py $D              # one night; stop and restart as you like
-python3 research/build.py $D --export        # then read adjustments.csv
-python3 research/gpu_test.py $D --device cuda
-CHARTMUNSHI_ARCHIVE=$D/archive python3 scripts/strategies.py backtest --full --since 1996-01-01
+python3 research/download.py "$D" --to 2026-12-31
+python3 research/check_inputs.py "$D" > "$D/inputs.json"
+python3 research/build.py "$D" --export
+python3 research/check_inputs.py "$D" --actions > "$D/review.json"
 ```
+
+Check the input hashes against the review inventory and reconcile missing
+weekdays with holidays. Review the sample in `review.json` against source
+documents. The top 250 use mean traded value over the preceding 126
+sessions with absent trades counted as zero. Investigate gaps and rejected
+sessions before proceeding. Keep both inventories private.
+
+After review, run `python3 research/scenarios.py "$D" --daily`. This Linux
+runner keeps three separate result directories and a `sensitivity.csv`
+inside a new private study directory. It uses an isolated home for the
+daily test. The optional `--device cuda` requires enough free device memory.
+Keep the original input directory unchanged while running.
 
 Do these checks before believing any result:
 1. Open `adjustments.csv`. Look up at least 30 of the "inferred" rows in old annual reports or news, and go through every "unexplained" row among the 250 most traded stocks.
 2. Our own 12-month momentum should move with IIM Ahmedabad's WML factor month by month. If it doesn't, the data is wrong.
-3. Run `gpu_test.py` again with `--delist 0` and `--delist 1`. If a winner depends on that number, it isn't a winner.
+3. Compare the 0%, 30% and 100% delisting scenarios. If a winner depends on that number, it isn't a winner.
 
 ## Where the data comes from
 
@@ -77,7 +88,7 @@ With 2,808 tries, some will look brilliant by luck. An idea has to clear all fou
 3. **1996 to 2002:** still ahead. Nobody here has looked at these years. Trading was costly and messy then, so this is a stress test.
 4. **Its neighbours work too:** at least 70% of the same idea's other settings are ahead in 2015 to 2026.
 
-Whatever passes becomes a strategy file and goes through the normal daily test, with stops and real entry rules. What fails gets listed as well.
+**Promotion is disabled pending calibration and data review.** Keep all diagnostic outcomes, including failures. Check daily execution separately before considering a future strategy change.
 
 ## Weak points to keep in mind
 
@@ -128,8 +139,22 @@ Whatever passes becomes a strategy file and goes through the normal daily test, 
 
 ## Checked so far
 
-On made-up prices for 2,200 stocks, `gpu_test.py` passed 24 of 2,808 settings when I hid a momentum effect in the data, and the two ideas that passed were both momentum. With no effect in the data it passed none. Each run took under a minute on a CPU. The downloader and builder have only run on sample months from 1999, 2004 and 2024. Nothing here has run on the full history yet, or on a GPU.
+On made-up prices for 2,200 stocks, `gpu_test.py` passed 24 of 2,808 settings when I hid a momentum effect in the data, and the two ideas that passed were both momentum. With no effect in the data it passed none. Each run took under a minute on a CPU. The downloader and builder have only run on sample months from 1999, 2004 and 2024. These earlier checks did not use the full history or a GPU.
 
 ### Missing observations in the long test
 
 Before the full run, the 24-month minimum was applied to each portfolio in each era. A missing or constant excess-return series cannot pass. Its discovery p-value is recorded as 1 when it is ineligible. The bootstrap keeps calendar gaps in place, normalizes by each series' observed count and excludes invalid columns from the family maximum. Delivery averages use only valid observations within each window. A window with no observations produces no signal. Periods before delivery data existed cannot establish a positive stress result for that idea.
+
+### Changes before the full run, 2 January 2027
+
+- Delivery needs at least 17 of 21 recent sessions and 202 of 252 over the year. A measured zero counts. Missing files and impossible quantities don't.
+- Leave unexplained jumps at their observed prices for review. Check `coverage.csv` for rejected sessions and valid delivery counts.
+- Rank at month end, breaking ties by symbol. If a pick has no valid next open, leave that cohort out. Don't replace it with the next stock. Existing holdings still take the delisting loss.
+- Compare `mom_12_1` in the top 500, 20 stocks, held one month without an overlay, against WML on matching months. Our return is long-only, after costs and relative to its group. WML is long-short.
+- The daily benchmark is IIMA MF + RF. See `archive/benchmark.json` for its dates. Dividend treatment is unverified. The monthly report lists months that used the default cash rate.
+
+### Why no strategy can pass yet
+
+With independent noise and staggered gaps, 22 of 200 families had an adjusted p-value below .05. That's 11% at a nominal 5% cutoff. Run `python research/calibrate.py` to repeat it with 144 months, 50 series and 1,000 draws. This checks discovery alone. It doesn't measure the error rate of the full study.
+
+Read `statistical_pass` for the four original checks. Both `passed` and `promotion_eligible` stay false until the calibration, data and sensitivity checks are reviewed.

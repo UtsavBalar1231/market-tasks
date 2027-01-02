@@ -19,7 +19,7 @@ DEFAULTS = {
     "capital": 0,                                                   # trading money in rupees, to turn sizes into shares; 0 = show percentages only
     "risk_pct": {"Largecap": 1.0, "Midcap": 1.0, "Smallcap": 0.75, "Microcap": 0.5},  # (p) % of capital lost if the stop is hit
     "max_position_pct": {"Largecap": 25, "Midcap": 20, "Smallcap": 12, "Microcap": 5},  # (p)
-    "max_open_risk_pct": 6, "max_open_calls": 8,                    # (p)
+    "max_sector_pct": 35, "max_open_risk_pct": 6, "max_open_calls": 8,                    # (p)
     "weak_market": "small",                                         # (p) small (half size), cash (no new swing trades), normal
     "strategy_settings": {}, "screen_settings": {},                 # change a built-in without editing it: {"breakout": {"max_days": 20}}
     "avoid_sectors": [], "max_pledge_pct": 10, "watchlist": [],     # sectors: part of NSE's industry name, such as "Metals"
@@ -35,7 +35,7 @@ PROFILES = {
 LEVELS, GROUPS = {"low", "medium", "high"}, {"Largecap", "Midcap", "Smallcap", "Microcap"}
 CHOICES = {"profile": set(PROFILES), "max_risk": LEVELS, "min_reward": LEVELS, "buckets": GROUPS, "weak_market": {"small", "cash", "normal"}, "delivery": {"gmail", "file"}, "detail": {"short", "normal"},
            "theme": {"catppuccin", "evergreen", "rose-pine", "nord", "tokyo-night", "gruvbox", "midnight", "latte"}}
-LIMITS = {"risk_pct": (0, 3), "max_position_pct": (0, 50), "max_open_risk_pct": (0, 20), "max_open_calls": (0, 50), "max_pledge_pct": (-1, 100), "min_price": (-1, 1e6), "capital": (-1, 1e12)}  # above the first, at most the second
+LIMITS = {"risk_pct": (0, 3), "max_position_pct": (0, 50), "max_sector_pct": (0, 100), "max_open_risk_pct": (0, 20), "max_open_calls": (0, 50), "max_pledge_pct": (-1, 100), "min_price": (-1, 1e6), "capital": (-1, 1e12)}  # above the first, at most the second
 PLACES = [os.environ.get("CHARTMUNSHI_CONFIG"), "config.json", os.path.expanduser("~/.chartmunshi/config.json")]
 PATH = next((p for p in PLACES if p and os.path.exists(p)), None)
 

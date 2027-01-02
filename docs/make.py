@@ -67,7 +67,11 @@ def tables():
             r, p = res[k], res[k]["portfolio"]
             rows.append(f"| {cat[k]['name']} (`{k}`) | {r['risk']} | {r['reward']} | {r['proof']} | {p['cagr']:+.0f}% | -{p['fall']:.0f}% | {r['all']['edge']:+.1f}% | {r['all']['win']}% | {r['all']['days']} |"); ev += f"- **{cat[k]['name']}.** {cat[k]['evidence']}\n"
         out += f"\n**{head}**\n\n| | Risk | Reward | Proof | A year | Worst fall | Per trade, against its group | Won | Sessions held |\n|---|---|---|---|---|---|---|---|---|\n" + "\n".join(rows) + "\n"
-    n = b["benchmark"]; out = f"Every NSE stock in the archive, {b['from'][:4]} to {b['tested'][:4]}, 0.4% costs. The Nifty 500 made {n['cagr']:.0f}% a year over that time and fell {n['fall']:.0f}% at its worst.\n" + out
+    n = b["benchmark"]
+    through = b.get("through") or {"2027-01-02": "2026-12-24"}.get(b["tested"], "unknown")
+    out = (f"Historical simulation from {b['from']} through {through}, {b['cost_pct']}% costs. "
+           f"The {n['name']} ({n.get('dividends', 'price index')}) returned {n['cagr']:.0f}% a year "
+           f"and fell {n['fall']:.0f}% at its worst.\n" + out)
     nums = "These are the numbers a screen can use:\n\n| Name | Meaning |\n|---|---|\n" + "\n".join(f"| `{k}` | {v} |" for k, v in mdata.NUMBERS.items())
     p = os.path.join(ROOT, "strategies", "README.md")
     with open(p, encoding="utf-8") as fh: t = fh.read()

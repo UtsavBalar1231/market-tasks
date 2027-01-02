@@ -10,3 +10,12 @@ runlog.jsonl
 market.json
 scan_*.csv
 evals/results/
+.venv/
+history.json
+open_calls.json
+triggers.json
+longterm.json
+filings.json
+content.json
+*.sqlite3
+*.sqlite3-*

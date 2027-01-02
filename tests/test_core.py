@@ -5,7 +5,7 @@ ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."); sys.path.
 WORK = tempfile.mkdtemp(); os.chdir(WORK); os.environ["CHARTMUNSHI_CONFIG"] = os.path.join(WORK, "config.json")
 with open("config.json", "w") as fh: json.dump({"email": "reader@example.com", "delivery": "gmail"}, fh)
 import numpy as np
-import backtest, config, history, mail, mdata, mscan, runlog, strategies
+import backtest, config, delivery, history, lifecycle, mail, mdata, mscan, runlog, strategies
 
 
 def read(*p):
@@ -128,18 +128,31 @@ class Settings(unittest.TestCase):
 
 
 class Prices(unittest.TestCase):
-    def test_demerger_and_missed_split_are_rebased(self):
+    def test_only_listed_demerger_is_rebased(self):
         r = rows([100.0] * 10 + [60.0] * 10)
         with unittest.mock.patch.object(mscan, "demergers", lambda: {"X": [r[10]["d"]]}): self.assertEqual(mscan.fix_jumps("X", r), [])
         self.assertAlmostEqual(r[0]["c"], 60)
         r = rows([100.0] * 10 + [50.0] * 10)
         with unittest.mock.patch.object(mscan, "demergers", dict): self.assertEqual(len(mscan.fix_jumps("X", r)), 1)
-        self.assertAlmostEqual(r[0]["c"], 50)
+        self.assertAlmostEqual(r[0]["c"], 100)
 
     def test_an_ordinary_fall_is_left_alone(self):
         r = rows([100.0] * 10 + [82.0] * 10)
         with unittest.mock.patch.object(mscan, "demergers", dict): mscan.fix_jumps("X", r)
         self.assertEqual(r[0]["c"], 100)
+
+    def test_missing_history_does_not_count_towards_breadth(self):
+        bucket = next(iter(mscan.BUCKET_INDEX))
+        with unittest.mock.patch.object(mscan, "series", return_value=[]):
+            b = mscan.breadth([{"symbol": "X", "bucket": bucket}])[bucket]
+        self.assertIsNone(b["a200"])
+        self.assertEqual(b["coverage"]["reasons"], {"missing": 1})
+
+    def test_missing_periods_stay_missing(self):
+        self.assertEqual(mdata.aligned(["Mar 2021", "Mar 2023"], [1, 3], "Mar 2023", 3), [1, None, 3])
+        self.assertIsNone(mdata.conversion([1, None, 1], [1, 1, 1]))
+        today = dt.date(2024, 1, 30)
+        self.assertIsNone(mdata.valuation([(today - dt.timedelta(days=1), 20), (today, None)], today)[0])
 
 
 class Backtest(unittest.TestCase):
@@ -155,6 +168,34 @@ class Backtest(unittest.TestCase):
 
     def test_unfinished_trades_are_left_out(self):
         self.assertIsNone(backtest.trade(self.frame([100.0] * 300), 295, self.ST, None))
+
+    def test_stop_moves_only_after_the_rally(self):
+        f = self.frame([100.] * 297 + [100., 105., 97.])
+        f["low"][-2], f["high"][-2] = 96, 120
+        t = lifecycle.replay(f, 296, self.ST, None, 90)
+        self.assertEqual((t["exit_index"], t["exit"], t["stop"]), (299, 97, 100))
+        self.assertAlmostEqual(t["realized_r"], -.3)
+
+    def test_rule_exit_waits_for_the_next_open(self):
+        f = self.frame([100.] * 300)
+        f["open"][281], f["open"][283] = 105, 102
+        t = backtest.trade(f, 280, dict(self.ST, exit_from_day=1), np.arange(300) == 282)
+        self.assertEqual(t, (100, 102, 283, 2))
+
+    def test_late_entries_count_in_value_but_not_win_rate(self):
+        f = self.frame([100.] * 300)
+        f["in"], f["turnover_cr"] = np.ones(300, bool), np.full(300, 1000.)
+        days = f["d"]
+        def trades():
+            data = {"Largecap": ({"X": f}, dict.fromkeys(days, False), days)}
+            return backtest.collect(data, {"test": self.ST}, days[297])["test"]
+        f["close"][-1] = 105
+        winner = trades()
+        f["low"][-1] = 95
+        loser = trades()
+        self.assertEqual(backtest.stats(winner + loser)["trades"], 0)
+        self.assertAlmostEqual(backtest.portfolio(winner, days, 0)[2], .5)
+        self.assertAlmostEqual(backtest.portfolio(loser, days, 0)[2], -.24)
 
     def test_portfolio_adds_up(self):
         d = [dt.date(2024, 1, 1) + dt.timedelta(days=i) for i in range(366)]
@@ -181,6 +222,30 @@ class Email(unittest.TestCase):
     def test_example_passes(self):
         self.assertEqual(self.errors(), ""); mail.report_html(self.c, []); self.assertEqual(mail.ERR, [])
 
+    def test_report_must_agree_with_the_ledger(self):
+        self.c["moves"][1]["line"] = "Keep the stop at ₹182."
+        self.assertIn("contradicts", self.errors())
+
+    def test_unsupported_number_is_refused(self):
+        self.c["tiles"][0]["note"] = "42% above 200-day"
+        self.assertIn("unsupported number", self.errors())
+
+    def test_failed_mail_never_opens_a_position(self):
+        with tempfile.TemporaryDirectory() as tmp, unittest.mock.patch.object(config, "PATH", os.path.join(tmp, "config.json")):
+            os.makedirs("out", exist_ok=True)
+            for name in ("out/email.txt", "out/report.html"):
+                with open(name, "w") as fh: fh.write("sample")
+            run = delivery.generate(dict(date=str(dt.date.today()), subject="Evening scan", task="B"), ["out/email.txt"])
+            delivery.transition(run, "approve")
+            delivery.transition(run, "send-ready")
+            delivery.transition(run, "failed", "timeout")
+            self.assertEqual(history.emails(), [])
+            delivery.transition(run, "retry", "--verified-unsent")
+            delivery.transition(run, "send-ready")
+            for _ in range(2): delivery.transition(run, "delivered", "receipt")
+            self.assertEqual(len(history.emails()), 1)
+            with self.assertRaises(ValueError): delivery.transition(run, "send-ready")
+
     def test_long_text_is_refused(self):
         self.c["why"] = "word " * 40; self.assertIn("why is 40 words", self.errors())
 
@@ -194,10 +259,12 @@ class Email(unittest.TestCase):
         self.c["know"][0]["url"] = "javascript:alert(1)"; self.assertIn("link", self.errors())
 
     def test_gmail_safe_and_escaped(self):
+        self.assertEqual(self.errors(), "")
         self.c["moves"][0]["line"] = "<script>alert(1)</script>"; h = mail.email_html(self.c, mail.Images(True), [])
         self.assertIsNone(re.search(r"background\s*:", h)); self.assertNotIn("<script", h); self.assertNotIn("<svg", h)
 
     def test_next_run_can_read_the_email(self):
+        self.assertEqual(self.errors(), "")
         t = mail.email_text(self.c, [{"kind": "broken", "key": "x-late", "what": "a | b", "auto": False}])
         p = history.sections(t); self.assertEqual(len(history.table(p["LEDGER"])), 2); self.assertEqual(history.table(p["RUN LOG"])[0][1], "x-late")
 

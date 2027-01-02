@@ -7,7 +7,7 @@ Splits and bonuses come from NSE's list. That list is nearly empty before 2005, 
 (1/2, 1/5, 1/10 ...) and lasts is taken as a split or bonus, if the stock trades nearly every day. Every correction lands in adjustments.csv with its reason. Read that file before you
 trust a result, above all the rows marked "unexplained".
 """
-import collections, csv, datetime as dt, io, json, os, re, sys
+import collections, csv, datetime as dt, io, json, os, re, sys, tempfile
 
 import numpy as np
 
@@ -63,7 +63,13 @@ def delivery(path):
     out = {}
     for x in read(path).splitlines():
         r = x.split(",")
-        if len(r) >= 7 and r[0].strip() == "20" and r[3].strip() in SERIES: out[r[2].strip().upper()] = num(r[5])
+        if len(r) >= 7 and r[0].strip() == "20" and r[3].strip() in SERIES:
+            try:
+                qty = float(r[5])
+            except ValueError:
+                continue
+            if np.isfinite(qty) and qty >= 0:
+                out[r[2].strip().upper()] = qty
     return out
 
 
@@ -106,33 +112,60 @@ def adjust(name, days, P, acts, log):
             if not busy: why = "big move in a thinly traded stock, left alone"
             elif close_to(gap, snap, .06) and close_to(stays, snap, .2): m *= snap; why = f"inferred: looks like 1/{1 / snap:.3g}"
             elif close_to(gap, 1 / inv, .06) and close_to(stays, 1 / inv, .2): m /= inv; why = f"inferred: looks like a consolidation, x{1 / inv:.3g}"
-            elif close_to(stays, gap, .2): m *= gap; why = "unexplained jump"
+            elif close_to(stays, gap, .2): why = "unexplained jump, left alone"
             else: why = "big move that did not last, left alone"
         if why: log.append((name, days[b], round(gap, 4), round(m, 4), why))
         if m != 1: f[:b] *= m
     return f
 
 
+def panel(root, files, moves):
+    """Spool sparse daily rows so peak RAM needs only one sorted dense panel."""
+    days, names = [], {}
+    with tempfile.TemporaryFile(dir=root) as tmp, open(os.path.join(root, "coverage.csv"), "w", newline="") as fh:
+        w = csv.writer(fh)
+        w.writerow(["session", "companies", "delivery_file", "valid_delivery", "included"])
+        for n, p in enumerate(files):
+            d = dt.date.fromisoformat(os.path.basename(p)[:-4])
+            got = prices(p)
+            q = os.path.join(root, "delivery", str(d.year), os.path.basename(p))
+            dl = delivery(q) if os.path.exists(q) else {}
+            valid = sum(0 <= dl.get(s, np.nan) <= r[5] and r[5] > 0 for s, r in got.items())
+            w.writerow([d, len(got), os.path.exists(q), valid, len(got) >= 20])
+            if len(got) < 20:
+                continue
+            day_rows = {}
+            for s, r in got.items():
+                i = names.setdefault(final(s, d, moves), len(names))
+                if i not in day_rows or r[4] > day_rows[i][4]:
+                    day_rows[i] = [*r, dl.get(s, np.nan)]
+            days.append(d)
+            np.save(tmp, np.array(list(day_rows), np.int32))
+            np.save(tmp, np.array(list(day_rows.values()), np.float32))
+            if n % 500 == 0:
+                print(f"  read up to {d}, {len(names)} companies so far", flush=True)
+        if not days:
+            raise ValueError("No price sessions with at least 20 companies")
+        order = np.argsort(list(names))
+        remap = np.argsort(order)
+        M = np.full((7, len(days), len(names)), np.nan, np.float32)
+        tmp.seek(0)
+        for t in range(len(days)):
+            idx = remap[np.load(tmp, allow_pickle=False)]
+            M[:, t, idx] = np.load(tmp, allow_pickle=False).T
+    return days, np.array(list(names))[order], M
+
+
 def main(root, export=False):
-    files = sorted(os.path.join(p, f) for p, _, fs in os.walk(os.path.join(root, "prices")) for f in fs if f.endswith(".csv")); moves = changes(root); days, rows, names = [], [], {}
-    for n, p in enumerate(files):
-        d = dt.date.fromisoformat(os.path.basename(p)[:-4]); got = prices(p)
-        if len(got) < 20: continue   # a test file, or a session that never really happened
-        q = os.path.join(root, "delivery", str(d.year), os.path.basename(p)); dl = delivery(q) if os.path.exists(q) else {}; day_rows = {}
-        for s, r in got.items():
-            i = names.setdefault(final(s, d, moves), len(names))
-            if i not in day_rows or r[4] > day_rows[i][4]: day_rows[i] = [*r, dl.get(s, np.nan)]
-        days.append(d); rows.append(day_rows)
-        if n % 500 == 0: print(f"  read up to {d}, {len(names)} companies so far", flush=True)
-    T, N = len(days), len(names); M = np.full((7, T, N), np.nan, np.float32)
-    for t, r in enumerate(rows):
-        i = list(r); M[:, t, i] = np.array([r[x] for x in i], np.float32).T
+    files = sorted(os.path.join(p, f) for p, _, fs in os.walk(os.path.join(root, "prices")) for f in fs if f.endswith(".csv"))
+    moves = changes(root)
+    days, names, M = panel(root, files, moves)
+    T, N = len(days), len(names)
     acts, log = collections.defaultdict(list), []
     for s, x in actions(root).items():
         for a in x: acts[final(s, a[0], moves)].append(a)
-    for s, i in names.items():
+    for i, s in enumerate(names):
         f = adjust(s, days, M[:4, :, i].T.astype(float), acts.get(s, []), log); M[:4, :, i] *= f
-    o = np.argsort(list(names)); names = np.array(list(names))[o]; M = M[:, :, o]
     np.savez(os.path.join(root, "panel.npz"), days=np.array(days, "datetime64[D]"), names=names, **{k: M[n] for n, k in enumerate((*FIELDS, "delivered"))})
     with open(os.path.join(root, "adjustments.csv"), "w", newline="", encoding="utf-8") as fh: w = csv.writer(fh); w.writerow(["company", "date", "open_vs_last_close", "factor", "why"]); w.writerows(log)
     last = [days[np.flatnonzero(~np.isnan(M[3, :, i]))[-1]] for i in range(N)]; why = collections.Counter(x[4].split(":")[0] for x in log)
@@ -142,7 +175,11 @@ def main(root, export=False):
 
 def to_csv(root, days, names, M):
     """The layout ChartMunshi's own backtest reads, with IIM Ahmedabad's market return as the index because NSE's index files start in 2012."""
-    out = os.path.join(root, "archive"); os.makedirs(os.path.join(out, "daily"), exist_ok=True)
+    out = os.path.join(root, "archive")
+    target = os.path.join(out, "daily")
+    if os.path.isdir(target) and os.listdir(target):
+        raise ValueError("Use a fresh archive directory to avoid mixing exports")
+    os.makedirs(target, exist_ok=True)
     for i, s in enumerate(names):
         with open(os.path.join(out, "daily", re.sub(r"[^\w&-]", "_", s.lower()) + ".csv"), "w", newline="") as fh:
             w = csv.writer(fh); w.writerow(["Date", "Open", "High", "Low", "Close", "Volume", "Series"])
@@ -150,8 +187,22 @@ def to_csv(root, days, names, M):
                 w.writerow([days[t], *(f"{x:.4f}" for x in M[:4, t, i]), round(float(M[4, t, i] / M[3, t, i])), "EQ"])
     v, rows = 1000.0, [["Date", "Close"]]
     for r in csv.DictReader(io.StringIO(read(os.path.join(root, "factors", "iima_daily.csv")))):
-        v *= 1 + (num(r["MF"]) + num(r["RF"])) / 100; rows.append([r["Date"], f"{v:.2f}"])
-    with open(os.path.join(out, "daily", "nifty 500.csv"), "w", newline="") as fh: csv.writer(fh).writerows(rows)
+        try:
+            ret = float(r["MF"]) + float(r["RF"])
+        except (ValueError, TypeError):
+            continue
+        if np.isfinite(ret):
+            v *= 1 + ret / 100
+            rows.append([r["Date"], f"{v:.2f}"])
+    if len(rows) == 1:
+        raise ValueError("No finite IIMA daily market returns")
+    meta = dict(file="iima market.csv", name="IIMA market proxy (MF + RF)",
+                start=rows[1][0], end=rows[-1][0], observations=len(rows) - 1,
+                dividends="not independently verified", preadjusted=True)
+    with open(os.path.join(target, meta["file"]), "w", newline="") as fh:
+        csv.writer(fh).writerows(rows)
+    with open(os.path.join(out, "benchmark.json"), "w") as fh:
+        json.dump(meta, fh, indent=2)
     with open(os.path.join(out, "isin_symbol_map.json"), "w") as fh: json.dump({"sym2isin": {}}, fh)
     print(f"Exported to {out}. Now: CHARTMUNSHI_ARCHIVE={out} python3 scripts/strategies.py backtest --full --since 1996-01-01")
 
