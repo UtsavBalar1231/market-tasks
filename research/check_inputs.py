@@ -18,7 +18,7 @@ def inventory(root, start, end):
     for name in ('prices', 'delivery', 'indices', 'lists', 'factors'):
         for path in sorted((root / name).rglob('*')):
             if path.is_file() and path.suffix != '.part':
-                files[str(path.relative_to(root))] = hashlib.sha256(path.read_bytes()).hexdigest()
+                files[path.relative_to(root).as_posix()] = hashlib.sha256(path.read_bytes()).hexdigest()
     sessions = {name: {dt.date.fromisoformat(Path(p).stem) for p in files
                        if p.startswith(name + '/') and p.endswith('.csv')}
                 for name in ('prices', 'delivery', 'indices')}

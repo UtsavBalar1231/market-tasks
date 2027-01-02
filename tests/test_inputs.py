@@ -24,6 +24,7 @@ class Inventory(unittest.TestCase):
             self.assertEqual(info['missing_delivery'], [a])
             self.assertEqual(info['weekdays_to_verify'], [b])
             self.assertEqual(len(info['sha256']), 1)
+            self.assertIn("prices/2024/2024-07-08.csv", info["sha256"])
 
     def test_queue_uses_prior_turnover(self):
         with tempfile.TemporaryDirectory() as tmp:
