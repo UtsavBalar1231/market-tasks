@@ -9,6 +9,16 @@ except ImportError: torch = None
 
 
 class Files(unittest.TestCase):
+    def test_inventory_counts_files_on_windows_too(self):
+        import check_inputs
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "prices").mkdir()
+            (root / "prices/2024-07-08.csv").touch()
+            day = dt.date(2024, 7, 8)
+            self.assertEqual(check_inputs.inventory(root, day, day)["missing_delivery"], [day])
+
     def test_addresses(self):
         self.assertTrue(download.url("prices", dt.date(1994, 11, 3)).endswith("/EQUITIES/1994/NOV/cm03NOV1994bhav.csv.zip")); self.assertTrue(download.url("prices", dt.date(2024, 7, 8)).endswith("BhavCopy_NSE_CM_0_0_0_20240708_F_0000.csv.zip"))
 
@@ -84,13 +94,30 @@ class Engine(unittest.TestCase):
     def test_delivery_requires_observations(self):
         from signals import Data, delivery_up
         d = object.__new__(Data)
-        d.volume = torch.full((252, 3), 100.)
-        d.delivered = torch.full_like(d.volume, torch.nan)
-        d.delivered[:-21, 1:] = 50.
-        d.delivered[-1, 2] = 50.
+        d.volume = torch.full((252, 4), 100.)
+        d.delivered = torch.full_like(d.volume, 50.)
+        d.delivered[:, 0] = torch.nan
+        d.delivered[:51, 1] = torch.nan
+        d.delivered[-5:, 2] = torch.nan
+        d.delivered[:46, 3] = d.delivered[-4:, 3] = torch.nan
         score = delivery_up(d)[-1]
-        self.assertTrue(torch.isnan(score[:2]).all())
-        self.assertTrue(torch.isnan(score[2]))  # a single recent observation is insufficient
+        self.assertTrue(torch.isnan(score[:3]).all())
+        self.assertEqual(score[3], 1.)  # exactly 202 annual and 17 monthly observations
+
+    def test_terminal_zero_marks_losses_but_cannot_fill_a_new_trade(self):
+        import gpu_test as g
+        from signals import Data
+        values = torch.full((350, 2), 100.)
+        values[270, 0] = 30
+        values[271:, 0] = torch.nan
+        d = Data({k: values.clone() for k in ("open", "close", "high", "low", "volume", "delivered", "value")}, "cpu")
+        d.open[271, 1] = 0
+        marks = g.entry_prices(d, torch.tensor([249, 270, 290]), 1.)
+        self.assertEqual(marks[1, 0], 0.)
+        self.assertEqual(marks[1, 1], 100.)
+        r = g.portfolio(marks, torch.tensor([[0, 1]] * 3), 1, torch.zeros(3))
+        self.assertAlmostEqual(float(r[0]), -.5)
+        self.assertTrue(torch.isnan(r[1]))
 
     def test_luck_check_keeps_skill_and_rejects_noise(self):
         import gpu_test as G
