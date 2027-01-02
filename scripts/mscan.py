@@ -669,21 +669,22 @@ def market_blockers():
     return reasons
 
 
+def stock_blockers(rows):
+    if not rows or rows[-1].get("series") != "EQ": return ["not verified EQ"]
+    if any((num(r.get(k)) or 0) <= 0 for r in rows[-205:] for k in ("o", "h", "l", "v")):
+        return ["missing or invalid OHLCV"]
+    return []
+
+
 def call_blockers(symbol, bucket):
     reasons = market_blockers()
     if bucket not in BUCKET_INDEX or not any(u["symbol"] == symbol and u["bucket"] == bucket for u in universe()):
         return reasons + ["outside configured buckets"]
-    for name, minimum in ((BUCKET_INDEX[bucket], 200), (symbol, 205)):
-        rows = series(name)
-        problem = history_problem(rows, minimum)
-        if problem:
-            reasons.append(f"{name}: {problem}")
-        elif name == symbol:
-            if rows[-1].get("series") != "EQ":
-                reasons.append("not verified EQ")
-            if any((num(r.get(k)) or 0) <= 0 for r in rows[-205:] for k in ("o", "h", "l", "v")):
-                reasons.append("missing or invalid OHLCV")
-    return reasons
+    index = BUCKET_INDEX[bucket]
+    if problem := history_problem(series(index), 200): reasons.append(f"{index}: {problem}")
+    rows = series(symbol)
+    if problem := history_problem(rows): return reasons + [f"{symbol}: {problem}"]
+    return reasons + stock_blockers(rows)
 
 
 def coverage(uni):
@@ -746,11 +747,14 @@ def write_market(names, br, sec, counts=None):
     blockers = market_blockers()
     eligible = []
     events = {}
+    if counts is None: counts = coverage(universe())
+    # The regime already checks the index, and coverage checked each stock's history.
     for u in universe():
         sym, bucket = u["symbol"], u["bucket"]
-        if not blockers and bucket in reg and reg[bucket]["call"] != "UNKNOWN" and not call_blockers(sym, bucket):
-            eligible.append(sym)
         rows = series(sym)
+        if (not blockers and bucket in reg and reg[bucket]["call"] != "UNKNOWN"
+                and sym not in counts["exclusions"] and not stock_blockers(rows)):
+            eligible.append(sym)
         for r in rows[-252:]:
             if r.get("quarantine"):
                 events.setdefault(sym, []).append({"date": str(r["d"]), "quarantine": r["quarantine"]})
@@ -758,7 +762,7 @@ def write_market(names, br, sec, counts=None):
                 if event not in events.setdefault(sym, []):
                     events[sym].append(event)
     market = {"asof": ASOF.isoformat(), "session": str(last_session(meta()[1])),
-              "coverage": counts if counts is not None else coverage(universe()), "blockers": blockers,
+              "coverage": counts, "blockers": blockers,
               "eligible_symbols": eligible, "actions": events,
               "indices": idx, "breadth": br, "regime": reg,
               "sectors": [{"name": x[3][6:], "m1": round(x[0], 1), "w1": round(x[1], 1), "m3": round(x[2], 1)} for x in sec]}
@@ -817,11 +821,11 @@ def cmd_scan():
     if counts["current"] < counts["selected"]:
         runlog.problem(f"{counts['selected'] - counts['current']} selected stocks lack the {newest} close", key="stocks-missing-session")
     out = []
+    indices = {b: {r["d"]: r["c"] for r in series(name) if r["c"]} for b, name in BUCKET_INDEX.items()}
     for u in uni:
         if u["symbol"] in counts["exclusions"]:
             continue
-        ic = {r["d"]: r["c"] for r in series(BUCKET_INDEX[u["bucket"]]) if r["c"]}
-        m = stock_metrics(u["symbol"], u["bucket"], ic)
+        m = stock_metrics(u["symbol"], u["bucket"], indices[u["bucket"]])
         if m:
             out.append(m)
     for b in BUCKET_INDEX:
