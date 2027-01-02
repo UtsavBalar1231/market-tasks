@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.1 (2 January 2027)
+
+- New `research/` folder: scripts, sources and pass rules for a test on every NSE session since November 1994, delisted companies included. It hasn't been run on the full data yet.
+- `strategies.py backtest --since DATE` tests from an earlier date. Results that start before 2016 are kept apart and don't change your trade sizes.
+- The backtest skipped stocks under ₹20 using prices adjusted for later splits, which peeks at the future. Fixed and rerun. The numbers moved a little and no label changed.
+- Older years are charged higher trading costs.
+
 ## 1.1.0 (2 January 2027)
 
 **The old backtest was too kind.** It used today's index members, which are the companies that did well. The new one rebuilds the list of stocks as it stood on each day, and most of the edge I reported in 1.0.0 disappeared. Breakouts went from +0.8% a trade over the market to almost nothing. Sizes now follow the new results.

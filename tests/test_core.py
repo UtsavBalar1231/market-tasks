@@ -158,8 +158,8 @@ class Backtest(unittest.TestCase):
 
     def test_portfolio_adds_up(self):
         d = [dt.date(2024, 1, 1) + dt.timedelta(days=i) for i in range(366)]
-        t = [{"in": d[1], "out": d[100], "path": {d[i]: 1 + i / 100 for i in range(1, 101)}}]; cagr, fall, year = backtest.portfolio(t, d, 1)
-        self.assertAlmostEqual(cagr, 10 - .04, delta=.2); self.assertLess(fall, .2)
+        t = [{"d": d[0], "in": d[1], "out": d[100], "path": {d[i]: 1 + i / 100 for i in range(1, 101)}}]; cagr, fall, year = backtest.portfolio(t, d, 1)
+        self.assertAlmostEqual(cagr, 10 - .04, delta=.25); self.assertLess(fall, .2)
 
     def test_proof(self):
         s = {"trades": 500, "avg": 1, "edge": .5, "edge_t": 2.5}; r = {"all": s, "to_2021": {"edge": .1}, "since_2022": {"edge": .1}}

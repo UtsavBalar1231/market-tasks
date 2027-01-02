@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "chartmunshi",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Goes through NSE prices, filings and results for you and mails a 30-second summary with charts. Strategies are tested and labelled by risk and reward. Research only, it can't place orders.",
   "author": {
     "name": "Utsav Balar",

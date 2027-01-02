@@ -11,27 +11,27 @@ Every NSE stock in the archive, 2016 to 2027, 0.4% costs. The Nifty 500 made 12%
 
 | | Risk | Reward | Proof | A year | Worst fall | Per trade, against its group | Won | Sessions held |
 |---|---|---|---|---|---|---|---|---|
-| Six-month momentum (`position`) | high | medium | good | +15% | -55% | +3.9% | 49% | 98 |
-| Momentum leader (`leader`) | high | low | good | +10% | -57% | +1.0% | 32% | 21 |
-| Calm climber (`quiet`) | low | medium | mixed | +15% | -32% | +1.3% | 40% | 123 |
-| Runaway leader (`rocket`) | medium | low | mixed | +10% | -48% | +1.8% | 37% | 38 |
-| Tight base breakout (`base`) | medium | low | mixed | +4% | -40% | +0.3% | 33% | 23 |
-| Breakout to a new high (`breakout`) | medium | low | weak | +4% | -43% | +0.0% | 33% | 23 |
+| Six-month momentum (`position`) | high | medium | good | +14% | -54% | +3.7% | 49% | 97 |
+| Momentum leader (`leader`) | high | low | good | +10% | -58% | +1.0% | 32% | 21 |
+| Calm climber (`quiet`) | low | medium | mixed | +16% | -32% | +1.4% | 40% | 123 |
+| Runaway leader (`rocket`) | medium | low | mixed | +9% | -48% | +1.7% | 37% | 38 |
+| Tight base breakout (`base`) | medium | low | mixed | +3% | -42% | +0.3% | 33% | 22 |
+| Breakout to a new high (`breakout`) | medium | low | weak | +4% | -44% | +0.0% | 33% | 23 |
 | Dip in a strong stock (`pullback`) | high | low | weak | +3% | -52% | +0.2% | 34% | 18 |
-| Back from the dead (`recovery`) | high | low | failed | +2% | -59% | -0.7% | 25% | 52 |
-| Strong results or news gap (`gap`) | high | low | failed | -4% | -53% | -0.2% | 31% | 21 |
-| Oversold bounce (`bounce`) | high | low | failed | -33% | -99% | +0.1% | 54% | 3 |
+| Back from the dead (`recovery`) | high | low | failed | +2% | -59% | -0.7% | 24% | 52 |
+| Strong results or news gap (`gap`) | high | low | failed | -6% | -56% | -0.4% | 30% | 20 |
+| Oversold bounce (`bounce`) | high | low | failed | -34% | -99% | +0.1% | 54% | 3 |
 
 **Long-term screens (price rules only, bought and held for a year)**
 
 | | Risk | Reward | Proof | A year | Worst fall | Per trade, against its group | Won | Sessions held |
 |---|---|---|---|---|---|---|---|---|
-| Growth at a fair price (`growth`) | high | medium | good | +14% | -56% | +4.9% | 58% | 250 |
-| Rising star (`rising-star`) | high | medium | good | +14% | -51% | +7.3% | 58% | 250 |
-| Turnaround (`turnaround`) | high | low | mixed | +10% | -53% | +1.5% | 60% | 250 |
-| Steady compounder (`compounder`) | high | low | mixed | +9% | -63% | +0.8% | 56% | 250 |
-| Sleep-well stock (`steady`) | medium | medium | failed | +13% | -49% | -2.3% | 63% | 250 |
-| Cheap against its own history (`cheap`) | high | low | failed | +3% | -72% | -5.4% | 51% | 250 |
+| Growth at a fair price (`growth`) | high | medium | good | +14% | -57% | +4.9% | 58% | 250 |
+| Rising star (`rising-star`) | high | medium | good | +14% | -52% | +7.1% | 58% | 250 |
+| Steady compounder (`compounder`) | high | low | mixed | +9% | -64% | +1.3% | 57% | 250 |
+| Turnaround (`turnaround`) | high | low | mixed | +9% | -53% | +2.0% | 60% | 250 |
+| Sleep-well stock (`steady`) | medium | medium | failed | +13% | -49% | -2.2% | 63% | 250 |
+| Cheap against its own history (`cheap`) | high | low | failed | +2% | -74% | -4.2% | 51% | 250 |
 <!-- /table -->
 
 **Risk** is the worst fall of a pretend portfolio of ten such stocks, compared with the Nifty 500's own worst fall (38%, in 2020). Low means clearly less than the index, medium about the same, high clearly more.
@@ -57,8 +57,8 @@ Strategies marked weak are switched off unless you allow experimental ones. Fail
 - **Oversold bounce.** Avramov, Chordia and Goyal (2006, Journal of Finance): short-term reversals are real, but trading costs are larger than the profit.
 - **Growth at a fair price.** Thin. Damodaran (NYU) calls the evidence on low-PEG investing mixed and finds no excess return from buying past growth alone. The price half leans on momentum research.
 - **Rising star.** The price half is momentum, which has worked in India. The growth half is my own idea; Damodaran finds that past growth alone does not pay.
-- **Turnaround.** Ganguli (2010): 49 Indian companies that returned to profit beat the market by about 9% in the week after the result. Small sample, and the move was quick.
 - **Steady compounder.** Novy-Marx (2013): very profitable companies beat unprofitable ones. Asness, Frazzini and Pedersen (2019) found the same for quality as a whole. In India, NSE's Nifty200 Quality 30 index lagged the Nifty 500 from 2018 to 2026, so don't count on it here.
+- **Turnaround.** Ganguli (2010): 49 Indian companies that returned to profit beat the market by about 9% in the week after the result. Small sample, and the move was quick.
 - **Sleep-well stock.** NSE's own Nifty Low Volatility 50 index returned about the same as the Nifty 500 from 2016 to 2026 (11.5% against 12.1% a year, without dividends) with a smaller worst fall (29% against 38%).
 - **Cheap against its own history.** Value has paid in India (Agarwalla, Jacob and Varma measured about 15% a year for cheap minus dear stocks up to 2014, before costs), but that compares stocks with each other. I found no good study of a stock against its own past P/E, and buying stocks this far below their high did badly in the test.
 <!-- /evidence -->

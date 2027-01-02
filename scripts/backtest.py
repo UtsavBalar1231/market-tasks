@@ -20,6 +20,11 @@ RISK = ((.9, "low"), (1.3, "medium"), (1e9, "high"))   # worst fall of that port
 ARCHIVE = "https://github.com/BennyThadikaran/eod2_data"
 
 
+def cost(d):
+    """% of a round trip. Trading was far dearer before demat and weekly settlement ended; the old figures are estimates."""
+    return 2.0 if d.year < 2001 else 1.0 if d.year < 2005 else .7 if d.year < 2010 else S.COST
+
+
 def archive():
     """A full copy of the price archive, about 450 MB, kept in the user's folder."""
     p = os.environ.get("CHARTMUNSHI_ARCHIVE") or config.home("eod2_data")
@@ -58,6 +63,7 @@ def full_market(since):
     for r, f in enumerate(fr.values()):
         f["at"] = np.array([at[d] for d in f["d"]]); t = f["close"] * f["volume"] / 1e7
         turn[r, f["at"]] = S.roll(t, 126, np.median)
+    whole = S.roll(np.nansum(turn, axis=0), 21); size = np.nan_to_num(whole / whole[-1]).clip(0, 1)
     rank = np.argsort(np.argsort(-np.nan_to_num(turn, nan=-1), axis=0), axis=0).astype(float); rank[np.isnan(turn)] = 1e9
     ix = {d: c for d, c in index("nifty 500", root)}; c = np.array([ix.get(d, np.nan) for d in days]); s = S.roll(c[~np.isnan(c)], 200); below = np.full(len(days), np.nan); below[~np.isnan(c)] = np.where(np.isnan(s), np.nan, c[~np.isnan(c)] < s)
     weak = {d: bool(below[i]) for i, d in enumerate(days) if not np.isnan(below[i])}
@@ -68,6 +74,8 @@ def full_market(since):
             ok = ((rank[r] >= a) & (rank[r] < b))[f["at"]]
             if ok.any():
                 mine[sym] = {**f, "in": ok}
+                if since.year < 2016:   # Rs 50 crore a day was unheard of in 1996, so the limit shrinks with the whole market's turnover
+                    mine[sym]["least"] = np.maximum(mscan.MIN_ADTV[g] * size[f["at"]], .05)
         out[g] = mine, weak, days
     return out
 
@@ -117,10 +125,10 @@ def collect(data, cat, since):
         S.add_ranks(fr)
         O, C = (np.full((len(fr), len(days)), np.nan, np.float32) for _ in "oc"); ok = np.zeros((len(fr), len(days)), bool)
         for r, f in enumerate(fr.values()):
-            f["last_day"] = len(days) - 1; O[r, f["at"]] = f["open"]; C[r, f["at"]] = f["close"]; ok[r, f["at"]] = f["in"] & (f["turnover_cr"] >= mscan.MIN_ADTV[g])
+            f["last_day"] = len(days) - 1; O[r, f["at"]] = f["open"]; C[r, f["at"]] = f["close"]; ok[r, f["at"]] = f["in"] & (f["turnover_cr"] >= f.get("least", mscan.MIN_ADTV[g]))
             bad = np.flatnonzero(np.isnan(C[r])); pos = np.maximum.accumulate(np.where(np.isnan(C[r]), 0, np.arange(len(days)))); C[r, bad] = C[r, pos[bad]]   # a halted stock keeps its last price
         for sym, f in fr.items():
-            R = S.Rules(f); live = f["in"] & (f["turnover_cr"] >= mscan.MIN_ADTV[g]) & (f["close"] >= 20)
+            R = S.Rules(f); live = f["in"] & (f["turnover_cr"] >= f.get("least", mscan.MIN_ADTV[g]))
             for k, st in cat.items():
                 x = S.fires(R, st); leave = R.test(st["exit"]) if st.get("exit") else None; last = -1
                 for i in np.flatnonzero(x & live):
@@ -133,7 +141,7 @@ def collect(data, cat, since):
                     buy, sell, j, risk = t; last = j; e, z = f["at"][i + 1], f["at"][j]; pool = ok[:, f["at"][i]]
                     with np.errstate(all="ignore"):
                         q = C[pool, z] / O[pool, e]
-                    res[k].append({"d": d, "g": g, "weak": weak[d], "pct": (sell / buy - 1) * 100 - S.COST, "risk": risk, "days": j - i, "base": (float(np.nanmean(q)) - 1) * 100 - S.COST, "in": days[e], "out": days[z],
+                    res[k].append({"d": d, "g": g, "weak": weak[d], "pct": (sell / buy - 1) * 100 - cost(d), "risk": risk, "days": j - i, "base": (float(np.nanmean(q)) - 1) * 100 - cost(d), "in": days[e], "out": days[z],
                                    "path": dict(zip(f["d"][i + 1:j + 1], [*(f["close"][i + 1:j] / buy), sell / buy]))})
         fr.clear()
     return res
@@ -151,7 +159,7 @@ def portfolio(trades, days, seed):
         keep = []
         for h in held:
             h[2] = h[0]["path"].get(d, h[2])
-            if d >= h[0]["out"]: cash += h[1] * (h[2] - S.COST / 100)
+            if d >= h[0]["out"]: cash += h[1] * (h[2] - cost(h[0]["d"]) / 100)
             else: keep.append(h)
         held = keep; worth = cash + sum(h[1] * h[2] for h in held); eq.append(worth)
     eq = np.array(eq); yrs = (days[-1] - days[0]).days / 365.25; ends = {}

@@ -6,7 +6,7 @@
   python3 strategies.py list            every strategy and screen with its risk, reward and proof, and whether it is in use
   python3 strategies.py show NAME       its rules, evidence and full test results
   python3 strategies.py add FILE.json   save a strategy or screen of your own (kept in your own folder, as my-<name>)
-  python3 strategies.py backtest [--full] [NAME ...]   test and label them. --full uses every NSE stock since 2016 and is the fair test (450 MB download, 10 minutes or more)
+  python3 strategies.py backtest [--full] [--since 2016-01-01] [NAME ...]   test and label them. --full uses every NSE stock since 2016 and is the fair test (450 MB download, 10 minutes or more)
 
 Each one is a small JSON file; see strategies/README.md. Signals use only data up to the signal day; the trade starts at the next day's open.
 """
@@ -228,7 +228,7 @@ def backtest(names, since=dt.date(2016, 1, 1)):
     if unknown:
         sys.exit(f"Nothing called {', '.join(unknown)}. There are: {', '.join(cat)}")
     out = B.run({k: cat[k] for k in names or cat}, since, full)
-    path = STATS if "--official" in sys.argv else config.home("strategy_stats.json"); old = {}
+    long = since.year < 2016; path = STATS if "--official" in sys.argv else config.home("long_test.json" if long else "strategy_stats.json"); old = {}   # a longer test is kept apart: it doesn't decide sizes until it has been checked
     os.makedirs(os.path.dirname(path), exist_ok=True)
     if os.path.exists(path):
         with open(path, encoding="utf-8") as fh: old = json.load(fh).get("results", {})
@@ -382,10 +382,14 @@ def add(path):
 
 
 if __name__ == "__main__":
-    a = [x for x in sys.argv[1:] if x not in ("--official", "--full")]
+    a = [x for x in sys.argv[1:] if x not in ("--official", "--full")]; since = dt.date(2016, 1, 1)
+    if "--since" in a:
+        i = a.index("--since")
+        try: since = dt.date.fromisoformat(a[i + 1]); del a[i:i + 2]
+        except (IndexError, ValueError): sys.exit("--since needs a date such as 1996-01-01")
     runlog.track("strategies", a)
     if a[:1] == ["backtest"]:
-        backtest(a[1:])
+        backtest(a[1:], since)
     elif a == ["scan"]:
         scan()
     elif a[:1] == ["open"] and len(a) > 1:
