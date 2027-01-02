@@ -9,6 +9,7 @@ import config
 #            page      card      raised    line      text      softer    muted     good      bad       caution   info      dark
 THEMES = {
     "catppuccin": ("#11111B", "#1E1E2E", "#292A3C", "#3B3D52", "#E2E8FB", "#CDD6F4", "#A6ADC8", "#A6E3A1", "#F38BA8", "#F9E2AF", "#89B4FA", True),
+    "evergreen": ("#000000", "#0A130E", "#13211A", "#23382C", "#EAF2E6", "#CBD8C6", "#93A893", "#A7C080", "#E67E80", "#DBBC7F", "#7FBBB3", True),  # true black, for AMOLED screens
     "rose-pine": ("#13111C", "#1F1D2E", "#26233A", "#403D52", "#F0EEFC", "#D9D6EE", "#A5A1BF", "#9CCFD8", "#EB6F92", "#F6C177", "#C4A7E7", True),
     "nord": ("#242933", "#2E3440", "#3B4252", "#4C566A", "#ECEFF4", "#D8DEE9", "#ABB5C6", "#A3BE8C", "#D98087", "#EBCB8B", "#88C0D0", True),
     "tokyo-night": ("#13141C", "#1A1B26", "#24283B", "#3B4261", "#DDE3FF", "#C0CAF5", "#949DC4", "#9ECE6A", "#F7768E", "#E0AF68", "#7AA2F7", True),

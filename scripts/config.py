@@ -23,7 +23,7 @@ DEFAULTS = {
     "detail": "short",                                              # short = 30-second email, normal = about twice that
     "language": "English"}
 CHOICES = {"buckets": {"Largecap", "Midcap", "Smallcap"}, "long_term": {"growth", "compounder", "turnaround", "cheap"},
-           "weak_market": {"small", "cash", "normal"}, "delivery": {"gmail", "file"}, "detail": {"short", "normal"}, "theme": {"catppuccin", "rose-pine", "nord", "tokyo-night", "gruvbox", "midnight", "latte"}}
+           "weak_market": {"small", "cash", "normal"}, "delivery": {"gmail", "file"}, "detail": {"short", "normal"}, "theme": {"catppuccin", "evergreen", "rose-pine", "nord", "tokyo-night", "gruvbox", "midnight", "latte"}}
 PLACES = [os.environ.get("CHARTMUNSHI_CONFIG"), "config.json", os.path.expanduser("~/.chartmunshi/config.json")]
 PATH = next((p for p in PLACES if p and os.path.exists(p)), None)
 
