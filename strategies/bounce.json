@@ -9,5 +9,7 @@
  "first_day_only": true,
  "exit": "close > sma5",
  "exit_from_day": 1,
- "max_days": 7
+ "max_days": 7,
+ "evidence": "Avramov, Chordia and Goyal (2006, Journal of Finance): short-term reversals are real, but trading costs are larger than the profit.",
+ "experimental": true
 }

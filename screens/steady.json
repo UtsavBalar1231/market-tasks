@@ -1,0 +1,38 @@
+{
+ "name": "Sleep-well stock",
+ "why": "The calmest fifth of its group, profitable, little debt",
+ "price": [
+  "volatility_rank <= 20",
+  "close > sma200"
+ ],
+ "sort": "0 - volatility_rank",
+ "numbers": [
+  {
+   "label": "return on capital 15%+",
+   "rule": "roce >= 15"
+  },
+  {
+   "label": "no year under 10%",
+   "rule": "roce5_low >= 10"
+  },
+  {
+   "label": "5-year sales growth 8%+",
+   "rule": "sales5 >= 8"
+  },
+  {
+   "label": "P/E no higher than usual",
+   "rule": "pe_vs_own <= 1.1"
+  },
+  {
+   "label": "cash flow backs the profit",
+   "rule": "cash >= 0.7",
+   "skip_lenders": true
+  },
+  {
+   "label": "debt under half of equity",
+   "rule": "debt_equity <= 0.5",
+   "skip_lenders": true
+  }
+ ],
+ "evidence": "NSE's own Nifty Low Volatility 50 index returned about the same as the Nifty 500 from 2016 to 2026 (11.5% against 12.1% a year, without dividends) with a smaller worst fall (29% against 38%)."
+}

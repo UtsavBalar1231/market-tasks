@@ -1,0 +1,43 @@
+{
+ "name": "Growth at a fair price",
+ "why": "Sales and profit growing 15% a year, price not silly, stock already in favour",
+ "price": [
+  "close > sma200",
+  "momentum_rank >= 60"
+ ],
+ "sort": "momentum_rank",
+ "numbers": [
+  {
+   "label": "3-year sales growth 15%+",
+   "rule": "sales3 >= 15"
+  },
+  {
+   "label": "3-year EPS growth 15%+",
+   "rule": "eps3 >= 15"
+  },
+  {
+   "label": "latest sales growth 12%+",
+   "rule": "sales_yoy >= 12"
+  },
+  {
+   "label": "PEG 1.5 or less",
+   "rule": "peg <= 1.5"
+  },
+  {
+   "label": "return on capital 15%+",
+   "rule": "roce >= 15",
+   "skip_lenders": true
+  },
+  {
+   "label": "cash flow backs the profit",
+   "rule": "cash >= 0.7",
+   "skip_lenders": true
+  },
+  {
+   "label": "debt under equity",
+   "rule": "debt_equity <= 1",
+   "skip_lenders": true
+  }
+ ],
+ "evidence": "Thin. Damodaran (NYU) calls the evidence on low-PEG investing mixed and finds no excess return from buying past growth alone. The price half leans on momentum research."
+}

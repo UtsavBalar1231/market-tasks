@@ -1,51 +1,185 @@
-"""Offline checks. Nothing here touches the network."""
-import importlib, json, os, re, sys, tempfile, unittest, unittest.mock
+"""Checks that need no network. Run: python3 -m unittest discover tests"""
+import contextlib, csv, datetime as dt, importlib, io, json, os, re, sys, tempfile, unittest, unittest.mock
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."); sys.path.insert(0, os.path.join(ROOT, "scripts"))
 WORK = tempfile.mkdtemp(); os.chdir(WORK); os.environ["CHARTMUNSHI_CONFIG"] = os.path.join(WORK, "config.json")
-json.dump({"email": "reader@example.com", "delivery": "gmail"}, open("config.json", "w"))
+with open("config.json", "w") as fh: json.dump({"email": "reader@example.com", "delivery": "gmail"}, fh)
 import numpy as np
-import config, history, mail, mdata, runlog, strategies
+import backtest, config, history, mail, mdata, mscan, runlog, strategies
 
 
-class Strategies(unittest.TestCase):
-    def test_every_default_is_valid(self):
-        for f in os.listdir(os.path.join(ROOT, "strategies")):
-            if f.endswith(".json"):
-                self.assertEqual(strategies.problems(json.load(open(os.path.join(ROOT, "strategies", f)))), [], f)
+def read(*p):
+    with open(os.path.join(ROOT, *p), encoding="utf-8") as fh: return fh.read()
 
+
+def settings(**c):
+    """Use these settings until the next call."""
+    with open("config.json", "w") as fh: json.dump({"email": "reader@example.com", "delivery": "gmail", **c}, fh)
+    config._C = None
+    with contextlib.redirect_stdout(io.StringIO()): config.get("email")
+
+
+def rows(closes, start=dt.date(2024, 1, 1)):
+    return [{"d": start + dt.timedelta(days=i), "o": c, "h": c * 1.01, "l": c * .99, "c": c, "v": 1e6} for i, c in enumerate(closes)]
+
+
+class Files(unittest.TestCase):
+    def test_every_strategy_and_screen_is_valid_and_tested(self):
+        settings()
+        for kind in ("strategies", "screens"):
+            names = {f[:-5] for f in os.listdir(os.path.join(ROOT, kind)) if f.endswith(".json")}; cat = strategies.catalogue(kind)
+            self.assertEqual(names, {k for k in cat if not k.startswith("my-")})
+            got = strategies.saved(cat)
+            for k in names: self.assertTrue(cat[k].get("evidence"), k); self.assertIn("proof", got.get(k, {}), f"{k}: rules changed since the last official test")
+
+    def test_manifests_agree(self):
+        m = [json.loads(read(*p)) for p in ((".claude-plugin", "plugin.json"), ("plugin.json",), (".codex-plugin", "plugin.json"))]
+        self.assertEqual(len({(x["name"], x["version"], x["description"]) for x in m}), 1); self.assertIn(m[0]["version"], read("CHANGELOG.md"))
+        a, b = json.loads(read(".mcp.json"))["mcpServers"], json.loads(read("mcp.json"))["mcpServers"]
+        self.assertEqual({k: v["url"] for k, v in a.items()}, {k: v["url"] for k, v in b.items()})
+
+    def test_skills_follow_the_format(self):
+        for n in os.listdir(os.path.join(ROOT, "skills")):
+            t = read("skills", n, "SKILL.md"); head = t.split("---")[1]; keys = dict(re.findall(r"^([\w-]+): (.*)$", head, re.M))
+            self.assertEqual(keys["name"], n); self.assertLessEqual(len(keys["description"]), 1024); self.assertNotIn(": ", keys["description"]); self.assertLess(t.count("\n"), 500)
+            self.assertLessEqual(set(keys), {"name", "description", "license", "compatibility", "metadata", "allowed-tools"})  # claude.ai refuses anything else
+            for g in re.findall(r"`(guides/[\w.]+)`", t): self.assertTrue(os.path.exists(os.path.join(ROOT, g)), g)
+
+    def test_step_counts_match(self):
+        for k, n in {"A": "premarket", "B": "evening-scan", "C": "market-news", "D": "weekly-review"}.items():
+            self.assertEqual([int(x) for x in re.findall(r"^## Step (\d+)", read("skills", n, "SKILL.md"), re.M)], list(range(1, mail.STEPS[k] + 1)), n)
+
+    def test_commands_in_the_guides_exist(self):
+        text = "".join(read("skills", n, "SKILL.md") for n in os.listdir(os.path.join(ROOT, "skills"))) + read("guides", "data.md") + read("guides", "email.md")
+        for tool, cmd in set(re.findall(r"`(?:python3 )?(?:CM/scripts/)?(\w+)\.py ([a-z]+)", text)): self.assertRegex(read("scripts", tool + ".py"), rf"{tool}\.py {cmd}|\| {cmd}|{cmd}", f"{tool} {cmd}")
+
+
+class Rules(unittest.TestCase):
     def test_rules_are_never_run_as_code(self):
         fake = {k: np.linspace(10, 20, 300) for k in strategies.PLAIN}
-        for bad in ("__import__('os') > 1", "close.sum() > 1", "close", "close > open > low", "(lambda: 1)() > 0", "close[-1] > 2", "nosuch5 > 1"):
-            with self.assertRaises((ValueError, SyntaxError), msg=bad):
-                strategies.Rules(fake).test(bad)
+        for bad in ("__import__('os') > 1", "close.sum() > 1", "close", "close > open > low", "(lambda: 1)() > 0", "close[-1] > 2", "nosuch5 > 1", "sma999 > 1", "close ** 9 > 1"):
+            with self.assertRaises((ValueError, SyntaxError), msg=bad): strategies.Rules(fake).test(bad)
+        for bad in ("roce", "nosuch > 1", "roce >= x", "__import__('os') > 1", "roce > 1 and pe < 2"):
+            with self.assertRaises(ValueError, msg=bad): mdata.number_test(bad, dict.fromkeys(mdata.NUMBERS, 1.0))
 
     def test_looking_back(self):
         f = {k: np.arange(300.0) for k in strategies.PLAIN}; r = strategies.Rules(f)
         self.assertTrue(r.test("close > close[1]")[5]); self.assertFalse(r.test("close > close[1]")[0]); self.assertFalse(r.test("close > max_high20")[50])
 
+    def test_bad_files_are_explained(self):
+        good = json.loads(read("strategies", "breakout.json"))
+        for change in ({"max_days": "ten"}, {"stop_atr": 99}, {"when": ["close >"]}, {"colour": "red"}): self.assertTrue(strategies.problems({**good, **change}), change)
+        self.assertTrue(strategies.problems({**json.loads(read("screens", "growth.json")), "numbers": [{"label": "x"}]}))
+
+    def test_unknown_numbers_count_as_misses(self):
+        M = dict.fromkeys(("sales3", "sales5", "eps3", "eps5", "cash", "de", "debt_up", "pe", "pe5")); M.update(lender=False, sales_yoy=[None, None], pat_yoy=[None, None], opm=[], roce=[])
+        st = json.loads(read("screens", "growth.json")); self.assertEqual(mdata.score(st, M)[:2], (0, 7)); self.assertEqual(mdata.score(st, {**M, "lender": True})[1], 4)
+
+
+class Choosing(unittest.TestCase):
+    def test_profiles(self):
+        on = {}
+        for p in config.PROFILES:
+            settings(profile=p); cat = strategies.catalogue(); got = strategies.saved(cat); on[p] = strategies.chosen(cat, got)
+            for k in on[p]:
+                if not k.startswith("my-"): self.assertLessEqual(strategies.LEVEL[got[k]["risk"]], strategies.LEVEL[config.get("max_risk")]); self.assertNotEqual(got[k]["proof"], "failed")
+        self.assertTrue(on["careful"]); self.assertLess(len(on["careful"]), len(on["bold"]))
+
+    def test_own_choice_beats_the_profile(self):
+        settings(profile="careful", swing=["auto", "-quiet", "rocket"], risk_pct={"Midcap": 2}); cat = strategies.catalogue(); on = strategies.chosen(cat, strategies.saved(cat))
+        self.assertIn("rocket", on); self.assertNotIn("quiet", on); self.assertEqual(config.get("risk_pct")["Midcap"], 2); self.assertEqual(config.get("risk_pct")["Largecap"], .5)
+
     def test_own_strategy_does_not_replace_a_default(self):
-        os.makedirs("strategies", exist_ok=True); st = json.load(open(os.path.join(ROOT, "strategies", "breakout.json"))); st["name"] = "Mine"; json.dump(st, open("strategies/breakout.json", "w"))
-        cat = strategies.catalogue(); self.assertEqual(cat["my-breakout"]["name"], "Mine"); self.assertNotEqual(cat["breakout"]["name"], "Mine"); self.assertIn("my-breakout", strategies.chosen(cat))
+        settings(); os.makedirs("strategies", exist_ok=True)
+        with open("strategies/breakout.json", "w") as fh: json.dump({**json.loads(read("strategies", "breakout.json")), "name": "Mine"}, fh)
+        cat = strategies.catalogue(); self.assertEqual(cat["my-breakout"]["name"], "Mine"); self.assertNotEqual(cat["breakout"]["name"], "Mine"); self.assertIn("my-breakout", strategies.chosen(cat, {})); os.remove("strategies/breakout.json")
+
+    def test_changed_rules_need_a_new_test(self):
+        settings(strategy_settings={"leader": {"max_days": 10}}); cat = strategies.catalogue(); self.assertNotIn("leader", strategies.saved(cat)); self.assertEqual(strategies.verdict("leader", "Midcap", False, None, False)[0], 0)
+
+    def test_failed_and_unproven_get_no_size(self):
+        settings(); got = strategies.saved(strategies.catalogue())
+        self.assertEqual(strategies.verdict("gap", "Midcap", False, got["gap"], False)[0], 0); self.assertEqual(strategies.verdict("breakout", "Midcap", False, got["breakout"], False)[0], 0)
+        self.assertEqual(strategies.verdict("leader", "Midcap", False, got["leader"], False)[0], 1); self.assertEqual(strategies.verdict("leader", "Midcap", True, got["leader"], False)[0], .5)
 
 
-class Config(unittest.TestCase):
+class OpenCalls(unittest.TestCase):
+    def test_stop_rule_and_hold(self):
+        settings(); up = list(np.linspace(50, 100, 300)); out = io.StringIO()
+        def f(c): x = strategies.frame(rows(c)); return x
+        data = {"Midcap": ({"UP": f(up), "STOPPED": f(up[:-5] + [80.0] * 5)}, {}, [])}; day = f(up)["d"][280]
+        with unittest.mock.patch.object(strategies, "load", lambda: data), contextlib.redirect_stdout(out): strategies.open_calls([f"UP:leader:{day}:90", f"STOPPED:leader:{day}:90", f"GONE:leader:{day}:90"])
+        a, b, c = out.getvalue().splitlines(); self.assertIn("HOLD", a); self.assertIn("EXIT: traded at or below the stop", b); self.assertIn("extra_stocks", c)
+
+
+class Settings(unittest.TestCase):
     def test_bad_settings_are_caught(self):
-        self.assertTrue(config.check({"buckets": ["Tiny"]})); self.assertTrue(config.check({"risk_pct": {"Midcap": 20}})); self.assertTrue(config.check({"delivery": "gmail"})); self.assertEqual(config.check({}), [])
+        for bad in ({"buckets": ["Tiny"]}, {"risk_pct": {"Midcap": 20}}, {"risk_pct": {"Huge": 1}}, {"delivery": "gmail"}, {"capital": "lots"}, {"swing": "breakout"}, {"experimental": "yes"}, {"colour": 1}): self.assertTrue(config.check(bad), bad)
+        self.assertEqual(config.check({}), {}); self.assertEqual(config.check({"swing": ["auto"], "capital": 100000}), {})
+
+    def test_a_bad_setting_does_not_stop_the_run(self):
+        settings(theme="pink", max_open_calls=5); self.assertEqual(config.get("theme"), "catppuccin"); self.assertEqual(config.get("max_open_calls"), 5)
+
+    def test_broken_file_falls_back(self):
+        with open("config.json", "w") as fh: fh.write("{oops")
+        config._C = None
+        with contextlib.redirect_stdout(io.StringIO()): self.assertEqual(config.get("profile"), "balanced")
+        settings()
+
+
+class Prices(unittest.TestCase):
+    def test_demerger_and_missed_split_are_rebased(self):
+        r = rows([100.0] * 10 + [60.0] * 10)
+        with unittest.mock.patch.object(mscan, "demergers", lambda: {"X": [r[10]["d"]]}): self.assertEqual(mscan.fix_jumps("X", r), [])
+        self.assertAlmostEqual(r[0]["c"], 60)
+        r = rows([100.0] * 10 + [50.0] * 10)
+        with unittest.mock.patch.object(mscan, "demergers", dict): self.assertEqual(len(mscan.fix_jumps("X", r)), 1)
+        self.assertAlmostEqual(r[0]["c"], 50)
+
+    def test_an_ordinary_fall_is_left_alone(self):
+        r = rows([100.0] * 10 + [82.0] * 10)
+        with unittest.mock.patch.object(mscan, "demergers", dict): mscan.fix_jumps("X", r)
+        self.assertEqual(r[0]["c"], 100)
+
+
+class Backtest(unittest.TestCase):
+    ST = {**strategies.DEFAULT_STOP, "name": "t", "when": ["close > 0"], "exit": "close < 0", "max_days": 10, "stop_atr": 1, "max_stop_pct": 5}
+
+    def frame(self, closes):
+        f = strategies.frame(rows(closes)); f["at"] = np.arange(len(closes)); f["last_day"] = len(closes) - 1
+        return f
+
+    def test_enters_next_open_and_stops_out(self):
+        c = [100.0] * 300; c[281:] = [90.0] * 19; f = self.frame(c); buy, sell, j, risk = backtest.trade(f, 279, self.ST, None)
+        self.assertEqual((buy, j), (100.0, 281)); self.assertEqual(sell, 90.0)  # opened below the stop, so it fills at the open
+
+    def test_unfinished_trades_are_left_out(self):
+        self.assertIsNone(backtest.trade(self.frame([100.0] * 300), 295, self.ST, None))
+
+    def test_portfolio_adds_up(self):
+        d = [dt.date(2024, 1, 1) + dt.timedelta(days=i) for i in range(366)]
+        t = [{"in": d[1], "out": d[100], "path": {d[i]: 1 + i / 100 for i in range(1, 101)}}]; cagr, fall, year = backtest.portfolio(t, d, 1)
+        self.assertAlmostEqual(cagr, 10 - .04, delta=.2); self.assertLess(fall, .2)
+
+    def test_proof(self):
+        s = {"trades": 500, "avg": 1, "edge": .5, "edge_t": 2.5}; r = {"all": s, "to_2021": {"edge": .1}, "since_2022": {"edge": .1}}
+        self.assertEqual(backtest.proof(r), "good"); self.assertEqual(backtest.proof({**r, "to_2021": {"edge": -1}}), "mixed"); self.assertEqual(backtest.proof({**r, "all": {**s, "edge": -1}}), "failed"); self.assertEqual(backtest.proof({**r, "all": {"trades": 20}}), "too few trades")
 
 
 class Email(unittest.TestCase):
     def setUp(self):
+        settings()
         for f in ("runlog.jsonl", "history.json"):
             if os.path.exists(f): os.remove(f)
-        open("history.json", "w").write("{}"); open("trend.png", "wb").write(b"x"); json.dump({"indices": [], "breadth": {}, "regime": {}, "sectors": []}, open("market.json", "w"))
-        self.c = json.load(open(os.path.join(ROOT, "guides", "examples", "B.json"))); mail.ERR.clear()
+        for f, x in (("history.json", "{}"), ("market.json", '{"indices": [], "breadth": {}, "regime": {}, "sectors": []}'), ("trend.png", "x"), ("stock_EXAMPLECO.png", "x")):
+            with open(f, "w") as fh: fh.write(x)
+        self.c = json.loads(read("guides", "examples", "B.json")); mail.ERR.clear()
 
     def errors(self):
         mail.ERR.clear(); mail.check(self.c, mail.problem_rows()); return " ".join(mail.ERR)
 
     def test_example_passes(self):
-        self.assertEqual(self.errors(), "")
+        self.assertEqual(self.errors(), ""); mail.report_html(self.c, []); self.assertEqual(mail.ERR, [])
 
     def test_long_text_is_refused(self):
         self.c["why"] = "word " * 40; self.assertIn("why is 40 words", self.errors())
@@ -55,6 +189,9 @@ class Email(unittest.TestCase):
 
     def test_no_look_back_is_refused(self):
         os.remove("history.json"); self.assertIn("look back", self.errors())
+
+    def test_unsafe_links_are_refused(self):
+        self.c["know"][0]["url"] = "javascript:alert(1)"; self.assertIn("link", self.errors())
 
     def test_gmail_safe_and_escaped(self):
         self.c["moves"][0]["line"] = "<script>alert(1)</script>"; h = mail.email_html(self.c, mail.Images(True), [])
@@ -69,19 +206,12 @@ class Themes(unittest.TestCase):
     def test_every_theme_is_readable(self):
         import theme
         for n in theme.THEMES:
-            with unittest.mock.patch.object(config, "get", lambda k, n=n: n):
-                importlib.reload(theme)
+            with unittest.mock.patch.object(config, "get", lambda k, n=n: n): importlib.reload(theme)
             for bg in (theme.PAGE, theme.CARD): self.assertGreaterEqual(theme.contrast(theme.MUTED, bg), 4.5, n)
             self.assertGreaterEqual(theme.contrast(theme.LINK, theme.CARD), 4.5, n)
             for k, (bg, fg) in theme.TONE.items(): self.assertGreaterEqual(theme.contrast(fg, bg), 4.5, f"{n} {k}"); self.assertGreaterEqual(theme.contrast(theme.INK, bg), 4.5, f"{n} {k}")
             for c in (theme.GOOD, theme.BAD, theme.WARN, theme.INFO): self.assertGreaterEqual(theme.contrast(c, theme.CARD), 3, n)
         self.assertEqual(set(theme.THEMES), config.CHOICES["theme"]); importlib.reload(theme)
-
-
-class Fit(unittest.TestCase):
-    def test_missing_numbers_count_as_misses(self):
-        M = dict.fromkeys(("sales3", "sales5", "eps3", "eps5", "cash", "de", "debt_up", "pe", "pe5")); M.update(lender=False, sales_yoy=[None, None], pat_yoy=[None, None], opm=[], roce=[])
-        self.assertEqual(mdata.fit(M)["growth"][0], 0)
 
 
 if __name__ == "__main__":

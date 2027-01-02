@@ -4,6 +4,9 @@ mscan_cache/
 __pycache__/
 config.json
 *.png
+!docs/*.png
+!.claude-plugin/icon.png
 runlog.jsonl
 market.json
 scan_*.csv
+evals/results/

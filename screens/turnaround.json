@@ -1,0 +1,35 @@
+{
+ "name": "Turnaround",
+ "why": "Fell hard, profit and margins now recovering, price back over its 200-day average",
+ "price": [
+  "min_low252 <= 0.7 * max_high252",
+  "close > sma200",
+  "sma200 >= sma200[20]",
+  "close[60] < sma200[60]"
+ ],
+ "sort": "return63",
+ "experimental": true,
+ "numbers": [
+  {
+   "label": "profit up 25%+ in both last quarters",
+   "rule": "profit_yoy_low >= 25"
+  },
+  {
+   "label": "margin up 2 points on last year",
+   "rule": "margin_change >= 2"
+  },
+  {
+   "label": "sales growing 5%+",
+   "rule": "sales_yoy >= 5"
+  },
+  {
+   "label": "came from a weak patch",
+   "rule": "eps3 < 15 or roce_recovery >= 5"
+  },
+  {
+   "label": "debt not rising",
+   "rule": "debt_change <= 10"
+  }
+ ],
+ "evidence": "Ganguli (2010): 49 Indian companies that returned to profit beat the market by about 9% in the week after the result. Small sample, and the move was quick."
+}

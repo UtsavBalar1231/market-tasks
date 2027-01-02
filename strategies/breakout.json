@@ -11,5 +11,6 @@
   "close - sma50 <= 5 * atr14"
  ],
  "exit": "close < sma50",
- "max_days": 40
+ "max_days": 40,
+ "evidence": "George and Hwang (2004, Journal of Finance): US stocks near their 52-week high beat those far below it by about 0.45% a month. Liu, Liu and Ma (2011) found the same direction in 18 of 20 markets. Gervais and others (2001): stocks with unusually high volume tend to do better over the next month."
 }

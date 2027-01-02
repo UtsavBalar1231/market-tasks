@@ -1,0 +1,17 @@
+{
+ "name": "Runaway leader",
+ "why": "The strongest 5% of the group at a new high on double volume, given room to run",
+ "when": [
+  "momentum_rank >= 95",
+  "close > max_close252[1]",
+  "volume >= 2 * avg_volume20[1]"
+ ],
+ "first_day_only": true,
+ "exit": "close < sma50",
+ "exit_from_day": 10,
+ "stop_atr": 4,
+ "max_stop_pct": 20,
+ "max_days": 120,
+ "experimental": true,
+ "evidence": "NSE's Nifty Alpha 50 index, which also buys extreme recent winners, made 17.2% a year from 2016 to 2026 against 12.1% for the Nifty 500, and fell 41% at its worst. The entry trigger here is my own idea, and it did much less well than the index in the test."
+}

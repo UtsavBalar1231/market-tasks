@@ -1,4 +1,4 @@
-"""Market scanner for the scheduled market tasks.
+"""Prices, breadth, sectors and the market regime for NSE stocks.
 
 History comes from eod2_data (NSE end-of-day mirror on GitHub, split/bonus adjusted, synced about weekly).
 Sessions after eod2's last sync are filled from NSE itself, first source that has the session wins:
@@ -29,9 +29,10 @@ import config, runlog
 
 EOD2 = "https://raw.githubusercontent.com/BennyThadikaran/eod2_data/main/"
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
-ALL_BUCKETS = {"Largecap": "nifty 100", "Midcap": "nifty midcap 150", "Smallcap": "nifty smallcap 250"}
+ALL_BUCKETS = {"Largecap": "nifty 100", "Midcap": "nifty midcap 150", "Smallcap": "nifty smallcap 250", "Microcap": "nifty microcap 250"}
+LISTS = {"Largecap": "nifty100list", "Midcap": "niftymidcap150list", "Smallcap": "niftysmallcap250list", "Microcap": "niftymicrocap250_list"}
 BUCKET_INDEX = {b: i for b, i in ALL_BUCKETS.items() if b in config.get("buckets")}
-MIN_ADTV = {"Largecap": 50, "Midcap": 25, "Smallcap": 5}  # least 20-day average turnover, ₹ crore
+MIN_ADTV = {"Largecap": 50, "Midcap": 25, "Smallcap": 5, "Microcap": 2}  # least 20-day average turnover, ₹ crore
 INDICES = ["nifty 50"] + list(BUCKET_INDEX.values()) + ["india vix"]
 SECTORS = ["auto", "bank", "financial services", "fmcg", "it", "media", "metal", "pharma", "psu bank", "private bank",
            "realty", "healthcare index", "consumer durables", "oil & gas", "chemicals", "capital markets", "india defence",
@@ -50,13 +51,13 @@ def fetch(url):
     os.makedirs(CACHE, exist_ok=True)
     local = os.path.join(CACHE, urllib.parse.quote(url, safe=""))
     if os.path.exists(local):
-        return open(local).read() or None
+        return open(local, encoding="utf-8").read() or None
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "mscan"})
         body = urllib.request.urlopen(req, timeout=60).read().decode("utf-8", "replace")
     except Exception:
         body = ""
-    open(local, "w").write(body)
+    open(local, "w", encoding="utf-8").write(body)
     return body or None
 
 
@@ -72,9 +73,58 @@ def num(x):
         return None
 
 
-def universe():
+def all_listed():
+    """Today's members of every size group, from NSE's own index lists. The copy in data/ is only for days when NSE does not answer."""
+    out = []
+    for b, name in LISTS.items():
+        body = nse_get(f"/content/indices/ind_{name}.csv")
+        out += [{"symbol": r["Symbol"].strip(), "bucket": b, "industry": (r.get("Industry") or "").strip()} for r in csv.DictReader(io.StringIO(body)) if r.get("Symbol") and not r["Symbol"].startswith("DUMMY")]
+    if {r["bucket"] for r in out} == set(LISTS):
+        return out
+    import runlog
+    runlog.problem("NSE's index lists did not load, so the saved copy was used; it may miss recent changes", key="index-lists-old")
     with open(os.path.join(ROOT, "data", "universe.csv"), encoding="utf-8") as fh:
-        return [r for r in csv.DictReader(fh) if r["bucket"] in BUCKET_INDEX]
+        return list(csv.DictReader(fh))
+
+
+@functools.lru_cache(None)
+def universe():
+    """The stocks to scan: the size groups the user chose, plus any extra_stocks."""
+    rows = all_listed(); known = {r["symbol"]: r for r in rows}; small = list(BUCKET_INDEX)[-1]
+    return [r for r in rows if r["bucket"] in BUCKET_INDEX] + [{**known.get(s, {"symbol": s, "industry": ""}), "bucket": small} for s in config.get("extra_stocks") if known.get(s, {}).get("bucket") not in BUCKET_INDEX]
+
+
+@functools.lru_cache(None)
+def demergers():
+    """{symbol: [ex-dates]}. On these days the price drops because a part of the company left, not because it fell."""
+    import mdata
+    out, now = {}, dt.datetime.now(IST).date()
+    with open(os.path.join(ROOT, "data", "demergers.csv"), encoding="utf-8") as fh:
+        rows = [(r["symbol"], r["date"]) for r in csv.DictReader(fh)]
+    for r in mdata.api("corporates-corporateActions", index="equities", from_date=f"{now - dt.timedelta(days=200):%d-%m-%Y}", to_date=f"{now:%d-%m-%Y}") or []:
+        if any(w in (r.get("subject") or "").lower() for w in ("demerger", "de-merger", "spin", "scheme of arr")):
+            rows.append((r["symbol"], str(dt.datetime.strptime(r["exDate"], "%d-%b-%Y").date())))
+    for s, d in set(rows):
+        out.setdefault(s, []).append(dt.date.fromisoformat(d))
+    return out
+
+
+def fix_jumps(sym, rows):
+    """Rebases older prices where the price moved because the share changed: a demerger NSE lists, or an overnight jump too big for
+    NSE's price bands, which means a split, bonus or rights issue the source missed. Returns notes on the second kind."""
+    out, known = [], demergers().get(sym, [])
+    for i in range(1, len(rows)):
+        a, b = rows[i - 1]["c"], rows[i]["o"]
+        if not a or not b:
+            continue
+        f, near = b / a, (rows[i]["d"] - rows[i - 1]["d"]).days <= 7
+        listed = rows[i]["d"] in known and f < .97
+        if listed or f > 1.6 or f < .7 and near:
+            for r in rows[:i]:
+                r.update({k: r[k] and r[k] * f for k in "ohlc"})
+            if not listed:
+                out.append(f"{sym}: {rows[i]['d']} opened {f - 1:+.0%} against the day before; treated as a split, bonus or rights issue, so check it")
+    return out
 
 
 @functools.lru_cache(None)
@@ -96,7 +146,7 @@ def sessions_after(a, b, hol):
     return out
 
 
-# ---- NSE's official MCP servers (free, no login) ----
+# NSE's official MCP servers (free, no login)
 _MCP = {}
 
 
@@ -209,15 +259,15 @@ def nse_get(path):
     """A daily report straight from NSE's archive; only successful downloads are cached."""
     local = os.path.join(CACHE, "nse_" + os.path.basename(path))
     if os.path.exists(local):
-        return open(local).read()
+        return open(local, encoding="utf-8").read()
     try:
         body = urllib.request.urlopen(urllib.request.Request(ARC + path, headers=ARC_UA), timeout=30).read().decode("utf-8", "replace")
     except Exception:
         return ""
-    if not body.lstrip("\ufeff").startswith(("SYMBOL", "Index Name", "Date")):  # an error page, not a report
+    if not body.lstrip("\ufeff").startswith(("SYMBOL", "Index Name", "Date", "Company Name")):  # an error page, not a report
         return ""
     os.makedirs(CACHE, exist_ok=True)
-    open(local, "w").write(body)
+    open(local, "w", encoding="utf-8").write(body)
     return body
 
 
@@ -310,7 +360,7 @@ def adjust(rows, ex, f):
 
 def load_extra(paths):
     for p in paths:
-        for r in csv.reader(open(p)):
+        for r in csv.reader(open(p, encoding="utf-8")):
             if len(r) < 7 or r[0].strip().lower() == "symbol":
                 continue
             d = dt.date.fromisoformat(r[1].strip())
@@ -368,6 +418,8 @@ def series(name):
                          "series": r["SERIES"] or (rows[-1]["series"] if rows else "EQ"), "src": SRC.get(d, "file")})
     last = rows[-1]["d"] if rows else dt.date.min
     rows += sorted((x for x in EXTRA.get(key, {}).values() if x["d"] > last), key=lambda x: x["d"])
+    if not is_index:
+        NOTES.extend(x for x in fix_jumps(name.upper(), rows) if x.split()[1] > str(dt.date.today() - dt.timedelta(days=400)))
     _SER[key] = rows
     return rows
 
@@ -378,7 +430,7 @@ def sma(xs, n, end=None):
 
 
 def rsi(c, n=14):
-    # Cutler RSI (simple 14-day means): simple, not Wilder, averages
+    # plain 14-day averages (Cutler), so values differ a little from charting sites that use Wilder's
     if len(c) <= n:
         return None
     d = [c[i] - c[i - 1] for i in range(len(c) - n, len(c))]
@@ -469,7 +521,7 @@ def sectors():
     return out
 
 
-# ---- what the email and the charts need, as data ----
+# data for the email and the charts
 def regime(name, a50, a200):
     """One fixed rule, so every task calls the same regime. a50/a200 = % of the bucket's stocks above their 50 and 200 DMA."""
     c = [r["c"] for r in series(name)]
@@ -513,7 +565,7 @@ def write_market(names, br, sec):
                     "vs50": round((c[-1] / sma(c, 50) - 1) * 100, 1), "vs200": round((c[-1] / sma(c, 200) - 1) * 100, 1), "pe": next((r["pe"] for r in reversed(s) if r["pe"]), None)})
     reg = {b: regime(BUCKET_INDEX[b], br[b]["a50"], br[b]["a200"]) for b in br}
     json.dump({"indices": idx, "breadth": br, "regime": reg, "sectors": [{"name": x[3][6:], "m1": round(x[0], 1), "w1": round(x[1], 1), "m3": round(x[2], 1)} for x in sec]},
-              open("market.json", "w"), indent=1)
+              open("market.json", "w", encoding="utf-8"), indent=1)
     for b in br:
         print(f"{b} breadth: {br[b]['a50']}% above 50 DMA (a week ago {br[b]['a50_week_ago']}%), {br[b]['a200']}% above 200 DMA (a week ago {br[b]['a200_week_ago']}%), {br[b]['stocks']} stocks")
     for b, r in reg.items():
@@ -521,7 +573,7 @@ def write_market(names, br, sec):
     print("Market blocks for the email: market.json (mail.py reads it)")
 
 
-# ---- commands ----
+# commands
 def cmd_day():
     now = dt.datetime.now(IST); today = now.date()
     m, hol = meta()
@@ -572,7 +624,7 @@ def cmd_scan():
     for n in NOTES:
         print("NOTE " + n)
     fname = f"scan_{newest.replace('-', '')}.csv"
-    with open(fname, "w", newline="") as fh:
+    with open(fname, "w", newline="", encoding="utf-8") as fh:
         w = csv.DictWriter(fh, fieldnames=list(out[0].keys())); w.writeheader(); w.writerows(out)
     cols = ["symbol", "asof", "close", "chg_pct", "score", "flags", "pct_from_hi52", "vol_x20", "deliv_pct", "deliv_avg20", "rsi14", "atr_pct", "rs_3m", "adtv_cr"]
     for b in BUCKET_INDEX:

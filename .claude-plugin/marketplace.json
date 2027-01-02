@@ -1,6 +1,27 @@
 {
   "name": "chartmunshi",
-  "owner": {"name": "Utsav Balar", "url": "https://github.com/UtsavBalar1231"},
-  "metadata": {"description": "ChartMunshi: Indian stock market research for AI agents"},
-  "plugins": [{"name": "chartmunshi", "source": "./", "description": "Tested swing and long-term screens, filings and results for NSE stocks, in a 30-second email with charts. Research only."}]
+  "owner": {
+    "name": "Utsav Balar",
+    "url": "https://github.com/UtsavBalar1231"
+  },
+  "metadata": {
+    "description": "Indian stock market research for AI agents"
+  },
+  "plugins": [
+    {
+      "name": "chartmunshi",
+      "source": "./",
+      "description": "Goes through NSE prices, filings and results for you and mails a 30-second summary with charts. Strategies are tested and labelled by risk and reward. Research only, it can't place orders.",
+      "category": "finance",
+      "keywords": [
+        "stocks",
+        "india",
+        "nse",
+        "swing-trading",
+        "investing",
+        "screener",
+        "research"
+      ]
+    }
+  ]
 }

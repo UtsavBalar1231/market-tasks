@@ -1,27 +1,32 @@
-# The email
+# Writing and sending the email
 
-The reader has 30 seconds and skips walls of text. Everything they must know fits on two phone screens. Everything else goes in the PDF.
+The reader gives this 30 seconds and skips long paragraphs. What they need has to fit on two phone screens. The rest goes into the PDF.
 
-1. Make the charts: `charts.py trend`, `sectors`, `flows`, `oi`, `stock SYM --entry .. --stop .. --t1 ..`. Look at each one before using it.
-2. Log every problem (next section).
-3. Write `content.json`. `mail.py` with no arguments prints the format; `mail.py example` shows one.
-4. `mail.py build content.json`. It refuses an email that is too long or hides a problem. Fix what it lists: cut words, don't argue.
+1. Make the charts with `charts.py`: `trend`, `sectors`, `flows`, `oi`, `map`, `stock SYM --entry .. --stop .. --t1 ..`. Look at each one before you use it.
+2. Log every problem (see below).
+3. Write `content.json`. `mail.py` without arguments prints the format, `mail.py example` prints a filled-in one.
+4. Run `mail.py build content.json`. It refuses an email that is too long or hides a problem. Cut words until it passes.
 5. Look at `out/preview.html` if you can take a screenshot.
 
-**Writing.** Plain words, short sentences, the answer first. Say what to do, then why. Explain a number with a comparison. Indian units: ₹, lakh, crore, IST. No filler, no hype, no emoji. A chart title says what the chart shows ("Midcaps slipped under their 200-day average"), not what it is ("Midcap chart"). If nothing needs doing, say so in the first line and keep it shorter.
+## How to write it
+Write the way you would text a friend who asked what the market did. Put the answer first, then the reason. Compare numbers with something ("bought ₹6,000 crore, the most since October"). Use ₹, lakh, crore and IST. A chart's title should say what the chart shows, for example "Midcaps slipped under their 200-day average".
 
-## Log everything that went wrong
-This log is how the project improves, so be picky. Log it with `runlog.py add` the moment it happens:
-- a source that failed, was late, was stale, or needed a second try;
-- a number you could not get, could not confirm, or worked out yourself;
-- two sources that disagree, or something an earlier email got wrong;
-- a document you only skimmed, or a step you cut short, and why;
-- an instruction that was unclear, contradictory, slow or pointless, including in these guides;
-- a tool that printed something odd, even if it worked.
+Skip anything that sounds like a press release: no hype, no emoji, no "robust", "poised", "landscape" or "underscores", no "it's not X, it's Y", no neat closing line. If there is nothing to do, say so in the first line and keep the whole thing shorter.
 
-Each needs what happened, its effect on this email, what you used instead and a fix someone could act on. If the look back shows the same problem before, reuse its key. Two or three entries on a smooth day is normal. An empty log needs a second look.
+## Log what went wrong
+This list is how the tool gets better, so be fussy. Use `runlog.py add` as soon as something happens:
+- a source failed, was late or stale, or needed a second try
+- you couldn't get or confirm a number, or worked it out yourself
+- two sources disagree, or an earlier email was wrong
+- you only skimmed a document or cut a step short
+- an instruction was unclear or a waste of time, these guides included
+- a tool printed something odd
 
-## Deliver
-Read the config's `delivery`.
-- **gmail**: create a draft with the Gmail tool using exactly the values in `out/send.json` (subject, to, htmlBody, body, attachments). Values starting `sha256:` are file references that the app fills in. Open the draft: it must show the real text and the charts, not a `sha256:` string. Then send that draft. If file references don't work here, pass the contents of `out/email.html` and `out/email.txt` instead, and attach only what you can. If sending fails, leave the draft and say so in your final message. One email per run.
-- **file**: give the user `out/preview.html` and the PDF.
+Say what happened, what it did to this email, what you used instead, and a fix somebody could act on. If the look back shows the same problem, use the same key. A smooth day still has two or three of these. If you have none, look again.
+
+## Send it
+Check `delivery` in the settings.
+
+**gmail:** create a draft using exactly what is in `out/send.json` (subject, to, htmlBody, body, attachments). Values that start with `sha256:` are file references and the app fills them in. Open the draft and make sure you see the real text and charts, then send that draft. If file references don't work here, paste the contents of `out/email.html` and `out/email.txt` and attach what you can. If sending fails, leave the draft and say so in your last message. Send one email per run.
+
+**file:** give the user `out/preview.html` and the PDF.

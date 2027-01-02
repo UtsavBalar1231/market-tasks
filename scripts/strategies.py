@@ -1,14 +1,16 @@
-"""Screens for several strategies over the same 400 stocks. Prices only; the business checks come after.
+"""Runs the swing strategies and long-term screens over NSE stocks. This looks at prices; checking the business comes later.
 
-  python3 strategies.py scan            swing triggers of the last 2 sessions for every strategy you chose, and names close to a trigger
-  python3 strategies.py longterm [N]    long-term shortlist: price screen for each style you chose, then Screener's numbers on the best N (default 6) per style
-  python3 strategies.py list            every strategy, built-in and your own: its rules, whether it is on, how it tested
-  python3 strategies.py add FILE.json   save a strategy of your own (kept in ~/.chartmunshi/strategies, as my-<name>)
-  python3 strategies.py backtest [NAME ...]   test strategies on all history since 2016 against random stocks from the same list
+  python3 strategies.py scan            swing triggers of the last 2 sessions for every strategy in use, and names close to a trigger
+  python3 strategies.py open SYM:STRATEGY:DATE:STOP ...   for calls already made (DATE = the signal day): stop hit? exit rule met? time up?
+  python3 strategies.py longterm [N]    long-term shortlist: price rules of each screen in use, then the company's numbers for the best N (default 6)
+  python3 strategies.py list            every strategy and screen with its risk, reward and proof, and whether it is in use
+  python3 strategies.py show NAME       its rules, evidence and full test results
+  python3 strategies.py add FILE.json   save a strategy or screen of your own (kept in your own folder, as my-<name>)
+  python3 strategies.py backtest [--full] [NAME ...]   test and label them. --full uses every NSE stock since 2016 and is the fair test (450 MB download, 10 minutes or more)
 
-A strategy is a small JSON file; see strategies/README.md. Signals use only data up to the signal day; the trade starts at the next day's open. Built-in rules were fixed before testing, not tuned to the results.
+Each one is a small JSON file; see strategies/README.md. Signals use only data up to the signal day; the trade starts at the next day's open.
 """
-import ast, datetime as dt, json, os, random, re, sys
+import ast, datetime as dt, json, os, re, sys
 
 import numpy as np
 
@@ -17,9 +19,13 @@ import config, mscan, runlog
 STATS = os.path.join(mscan.ROOT, "data", "strategy_stats.json")
 COST = 0.4  # % per round trip: brokerage, STT, slippage
 DEFAULT_STOP = {"stop_atr": 2.5, "max_stop_pct": 10, "exit_from_day": 6, "first_day_only": False, "max_days": 40, "confirm": ""}
-FIELDS = {"name", "why", "when", "exit", *DEFAULT_STOP}
+FIELDS = {"name", "why", "when", "exit", "evidence", "experimental", *DEFAULT_STOP}
+SCREEN = {"max_days": 250, "stop_atr": 1e6, "max_stop_pct": 95, "exit_from_day": 1, "first_day_only": False, "exit": "", "confirm": ""}  # a long-term screen is tested as: buy, hold a year, no stop
+SCREEN_FIELDS = {"name", "why", "price", "sort", "numbers", "evidence", "experimental"}
+LEVEL = {"low": 1, "medium": 2, "high": 3}
+PROOF = ["good", "mixed", "weak", "too few trades", "not tested", "failed"]  # best first
 WINDOWED = {"sma": "close", "ema": "close", "avg_volume": "volume", "max_high": "high", "min_low": "low", "max_close": "close", "min_close": "close", "rsi": "close", "atr": "range", "return": "close"}
-PLAIN = ("open", "high", "low", "close", "volume", "momentum_rank", "strength_rank", "turnover_cr")
+PLAIN = ("open", "high", "low", "close", "volume", "momentum_rank", "strength_rank", "volatility_rank", "turnover_cr")
 
 
 class Rules:
@@ -76,46 +82,70 @@ class Rules:
 
 
 def problems(st):
-    """What is wrong with a strategy file, as a list."""
-    bad = [f"unknown field: {k}" for k in st if k not in FIELDS] + [f"missing: {k}" for k in ("name", "why", "when", "exit") if not st.get(k)]
+    """What is wrong with a strategy or screen, as a list."""
+    import mdata
+    screen = "price" in st; need = ("name", "why", "price", "sort") if screen else ("name", "why", "when", "exit")
+    bad = [f"unknown field: {k}" for k in st if k not in (SCREEN_FIELDS if screen else FIELDS)] + [f"missing: {k}" for k in need if not st.get(k)]
     if bad:
         return bad
-    n = 300; fake = {k: np.linspace(10, 20, n) for k in PLAIN}
-    for r in [*st["when"], st["exit"]]:
+    fake = {k: np.linspace(10, 20, 300) for k in PLAIN}
+    for r in st["price"] if screen else [*st["when"], st["exit"]]:
         try:
             Rules(fake).test(r)
         except (ValueError, SyntaxError) as e:
             bad.append(f"rule '{r}': {e}")
-    for k, lo, hi in (("stop_atr", .5, 10), ("max_stop_pct", 1, 25), ("max_days", 1, 250)):
-        if not lo <= st.get(k, DEFAULT_STOP[k]) <= hi:
-            bad.append(f"{k} must be between {lo} and {hi}")
+    if screen:
+        try:
+            Rules(fake).value(ast.parse(st["sort"], mode="eval").body)
+        except (ValueError, SyntaxError) as e:
+            bad.append(f"sort '{st['sort']}': {e}")
+        for x in st.get("numbers", []):
+            try:
+                mdata.number_test(x["rule"], dict.fromkeys(mdata.NUMBERS, 1.0))
+            except (ValueError, SyntaxError, KeyError, TypeError) as e:
+                bad.append(f"number test {x}: {e}")
+        return bad
+    for k, lo, hi in (("stop_atr", .5, 10), ("max_stop_pct", 1, 30), ("max_days", 1, 250), ("exit_from_day", 1, 250)):
+        v = st.get(k, DEFAULT_STOP[k])
+        if not isinstance(v, (int, float)) or not lo <= v <= hi:
+            bad.append(f"{k} must be a number between {lo} and {hi}")
     return bad
 
 
-def catalogue():
-    """Built-in strategies, then the user's own as my-<file name>. The user's files never replace a built-in one, and updates never touch them."""
-    out = {}
-    for folder, pre in ((os.path.join(mscan.ROOT, "strategies"), ""), (config.home("strategies"), "my-")):
+def catalogue(kind="strategies"):
+    """Built-in ones, then the user's own as my-<file name>. The user's files never replace a built-in one, and updates never touch them. kind: strategies or screens."""
+    out, screen = {}, kind == "screens"
+    for folder, pre in ((os.path.join(mscan.ROOT, kind), ""), (config.home(kind), "my-")):
         for fn in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
             if fn.endswith(".json"):
                 key = pre + fn[:-5].removeprefix("my-")
                 try:
-                    st = json.load(open(os.path.join(folder, fn), encoding="utf-8")); bad = problems(st)
+                    with open(os.path.join(folder, fn), encoding="utf-8") as fh:
+                        st = json.load(fh)
+                    st = {**st, **config.get("screen_settings" if screen else "strategy_settings").get(key, {})}; bad = problems(st) if isinstance(st, dict) and ("price" in st) == screen else ["it belongs in the other folder" if isinstance(st, dict) else "not a JSON object"]
                 except ValueError as e:
                     bad = [f"not valid JSON: {e}"]
                 if bad:
-                    print(f"NOTE strategy {key} skipped: {'; '.join(bad)}"); runlog.problem(f"Strategy {key} was skipped: {'; '.join(bad)}", key=f"strategy-{key}-invalid", kind="broken"); continue
-                out[key] = {**DEFAULT_STOP, **st, **(config.get("strategy_settings").get(key, {}))}
+                    print(f"NOTE {key} skipped: {'; '.join(bad)}"); runlog.problem(f"{key} was skipped: {'; '.join(bad)}", key=f"strategy-{key}-invalid", kind="broken"); continue
+                out[key] = {**SCREEN, "when": st["price"], **st} if screen else {**DEFAULT_STOP, **st}
     return out
 
 
-def chosen(cat):
-    """Built-in ones the user picked, plus all of their own unless switched off with "-my-name" in the swing setting."""
-    pick = config.get("swing")
-    return [k for k in cat if k in pick or k.startswith("my-") and "-" + k not in pick]
+def chosen(cat, tested, kind="swing"):
+    """The ones in use. "auto" takes every built-in that fits the user's max_risk, min_reward and experimental settings; a list takes exactly those.
+    The user's own are always in, unless switched off with "-my-name" in the list."""
+    pick = config.get(kind); auto = pick == "auto" or "auto" in pick; lab = lambda k: tested.get(k) or {}
+    fits = lambda k: (LEVEL.get(lab(k).get("risk"), 9) <= LEVEL[config.get("max_risk")] and LEVEL.get(lab(k).get("reward"), 0) >= LEVEL[config.get("min_reward")]
+                      and (lab(k).get("proof") in ("good", "mixed") and not cat[k].get("experimental") or config.get("experimental") and lab(k).get("proof") in ("good", "mixed", "weak")))
+    return [k for k in cat if "-" + k not in pick and (k in pick or k.startswith("my-") or auto and fits(k))]
 
 
-SWING = {}
+def labels(k, r):
+    """One line on how risky, how rewarding and how well proven it is."""
+    if not r:
+        return "not tested yet"
+    p = r.get("portfolio")
+    return f"risk {r.get('risk', '?')}, reward {r.get('reward', '?')}, proof {r['proof']}" + (f" (10-stock test portfolio: {p['cagr']:+.0f}% a year, worst fall {p['fall']:.0f}%, held {r['all']['days']} sessions on average)" if p else "")
 
 
 def roll(x, n, f=np.mean):
@@ -129,270 +159,244 @@ def shift(x, n):
     return np.concatenate([np.full(n, np.nan), x[:-n]]) if len(x) > n else np.full(len(x), np.nan)
 
 
-def frame(sym):
-    rows = [r for r in mscan.series(sym) if r["o"] and r["h"] and r["l"] and r["c"]]
+def frame(rows):
+    rows = [r for r in rows if r["o"] and r["h"] and r["l"] and r["c"]]
     if len(rows) < 260:
         return None
     f = {n: np.array([float(r[k]) for r in rows]) for n, k in (("open", "o"), ("high", "h"), ("low", "l"), ("close", "c"), ("volume", "v"))}
-    c = f["close"]; R = Rules(f)
-    for n in ("atr14", "sma5", "sma50", "sma200", "max_high252", "max_close252", "avg_volume20"):
-        R.series(n)
-    sd = roll(np.nan_to_num(np.diff(np.log(c), prepend=np.log(c[0]))), 126, np.std)
-    f.update(d=[r["d"] for r in rows], turnover_cr=roll(c * f["volume"], 20) / 1e7, mom=((c / shift(c, 126) - 1) + (c / shift(c, 252) - 1)) / 2 / np.maximum(sd, 1e-4), r63=c / shift(c, 63) - 1)
+    c = f["close"]; R = Rules(f); R.series("atr14")
+    sd = roll(np.diff(np.log(c), prepend=np.log(c[0])), 126, np.std)
+    f.update(d=[r["d"] for r in rows], turnover_cr=roll(c * f["volume"], 20) / 1e7, mom=((c / shift(c, 126) - 1) + (c / shift(c, 252) - 1)) / 2 / np.maximum(sd, 1e-4), r63=c / shift(c, 63) - 1, sd=sd)
     return f
 
 
-def signals(f):
-    """{strategy: on which days all its rules were true}, and the exit days."""
-    R, out = Rules(f), {}
-    for k, st in SWING.items():
-        x = np.logical_and.reduce([R.test(r) for r in st["when"]])
-        if st["first_day_only"]:
-            x = x & ~np.concatenate([[False], x[:-1]])
-        out[k] = x; f["exit:" + k] = R.test(st["exit"])
-    return out
+def add_ranks(fr):
+    """momentum_rank, strength_rank and volatility_rank: 0 to 100 inside the size group, on the days the stock belongs to it."""
+    n = max((f["at"][-1] for f in fr.values()), default=-1) + 1
+    for key, name in (("mom", "momentum_rank"), ("r63", "strength_rank"), ("sd", "volatility_rank")):
+        m = np.full((len(fr), n), np.nan)
+        for r, f in enumerate(fr.values()):
+            m[r, f["at"]] = np.where(f["in"], f[key], np.nan)
+        ok = ~np.isnan(m); order = np.argsort(np.argsort(np.where(ok, m, np.inf), axis=0), axis=0)
+        pct = np.where(ok, order / np.maximum(ok.sum(0) - 1, 1), np.nan) * 100
+        for r, f in enumerate(fr.values()):
+            f[name] = pct[r, f["at"]]
 
 
-def plan(f, i, k):
+def fires(R, st):
+    """On which days all its rules were true."""
+    x = np.logical_and.reduce([R.test(r) for r in st["when"]])
+    return x & ~np.concatenate([[False], x[:-1]]) if st["first_day_only"] else x
+
+
+def plan(f, i, st):
     """Distance from entry to stop for a signal on day i."""
-    return min(SWING[k]["stop_atr"] * f["atr14"][i], SWING[k]["max_stop_pct"] / 100 * f["close"][i])
+    return min(st["stop_atr"] * f["atr14"][i], st["max_stop_pct"] / 100 * f["close"][i])
 
 
-def trade(f, i, k):
-    """(% after costs, R, days) of buying at the next open. Leaves at the stop, on the strategy's exit rule, or when its time is up."""
-    st, n = SWING[k], len(f["close"]); end = i + st["max_days"]
-    if end >= n:
-        return None
-    buy = f["open"][i + 1]; risk = plan(f, i, k); stop = buy - risk
-    if not (risk > 0 and buy > 0) or buy > f["close"][i] * 1.03:
-        return None
-    for j in range(i + 1, end + 1):
-        if f["low"][j] <= stop:
-            px = min(stop, f["open"][j]); break
-        if j >= i + st["exit_from_day"] and f["exit:" + k][j]:
-            px = f["close"][j]; break
-    else:
-        px = f["close"][end]; j = end
-    pct = (px / buy - 1) * 100 - COST
-    return pct, pct / (risk / buy * 100), j - i
-
-
-def ranks(frames, key):
-    """Percentile of key inside the bucket for every stock and day."""
-    days = sorted({d for f in frames.values() for d in f["d"]}); at = {d: i for i, d in enumerate(days)}
-    m = np.full((len(frames), len(days)), np.nan)
-    for r, f in enumerate(frames.values()):
-        m[r, [at[d] for d in f["d"]]] = f[key]
-    ok = ~np.isnan(m); order = np.argsort(np.argsort(np.where(ok, m, np.inf), axis=0), axis=0)
-    pct = np.where(ok, order / np.maximum(ok.sum(0) - 1, 1), np.nan)
-    return {s: pct[r, [at[d] for d in f["d"]]] for r, (s, f) in enumerate(frames.items())}
-
-
-def load(only=None):
-    cat = catalogue(); SWING.clear(); SWING.update({k: cat[k] for k in (only or chosen(cat)) if k in cat})
+def load():
+    """{size group: (frames, days below the index's 200-day average, all days)} for today's index members."""
     uni = mscan.universe(); mscan.load_all(uni); out = {}
-    for b in mscan.BUCKET_INDEX:
-        fr = {u["symbol"]: frame(u["symbol"]) for u in uni if u["bucket"] == b}
-        fr = {s: f for s, f in fr.items() if f}
-        mom, rs = ranks(fr, "mom"), ranks(fr, "r63")
-        ix = mscan.series(mscan.BUCKET_INDEX[b]); c = np.array([r["c"] for r in ix]); s2 = roll(c, 200)
-        weak = {r["d"]: bool(c[i] < s2[i]) for i, r in enumerate(ix) if not np.isnan(s2[i])}
-        for s, f in fr.items():
-            f["momentum_rank"], f["strength_rank"] = mom[s] * 100, rs[s] * 100
-        out[b] = fr, {s: signals(f) for s, f in fr.items()}, weak, mom
+    for g in mscan.BUCKET_INDEX:
+        fr = {u["symbol"]: frame(mscan.series(u["symbol"])) for u in uni if u["bucket"] == g}; fr = {s: f for s, f in fr.items() if f}
+        days = sorted({d for f in fr.values() for d in f["d"]}); at = {d: i for i, d in enumerate(days)}
+        for f in fr.values():
+            f["at"] = np.array([at[d] for d in f["d"]]); f["in"] = np.ones(len(f["d"]), bool)
+        add_ranks(fr); ix = mscan.series(mscan.BUCKET_INDEX[g]); c = np.array([r["c"] for r in ix]); s = roll(c, 200)
+        out[g] = fr, {ix[i]["d"]: bool(c[i] < s[i]) for i in range(len(ix)) if not np.isnan(s[i])}, days
     return out
 
 
-def stats(t):
-    if len(t) < 30:
-        return {"trades": len(t)}
-    f = float
-    p = np.array([x[0] for x in t]); r = np.array([x[1] for x in t]); b = np.array([x[3] for x in t])
-    return {"trades": len(t), "win": round(f((p > 0).mean()) * 100), "avg": round(f(p.mean()), 2), "avg_r": round(f(r.mean()), 2), "median": round(float(np.median(p)), 2), "random": round(f(b.mean()), 2), "edge": round(f((p - b).mean()), 2),
-            "edge_t": round(f((p - b).mean() / ((p - b).std() / len(t) ** .5)), 1), "payoff": round(f(p[p > 0].mean() / -p[p <= 0].mean()), 2), "worst": round(f(p.min()), 1), "days": round(float(np.mean([x[2] for x in t])))}
+def fingerprint(st):
+    """Everything that changes a strategy's trades. A saved test only counts while this is the same."""
+    return [*st["when"], f"exit {st['exit'] or 'after the holding time'} from day {st['exit_from_day']}", f"stop {st['stop_atr']:g} ATR, max {st['max_stop_pct']:g}%", f"hold {st['max_days']}", f"first day only {bool(st['first_day_only'])}"]
 
 
-def saved():
-    """Test results: ours for the built-in strategies, the user's for their own and for any built-in they changed and retested."""
+def saved(cat):
+    """Test results that still match the rules: ours, then the user's own."""
     out = {}
     for p in (STATS, config.home("strategy_stats.json")):
         if os.path.exists(p):
-            out.update(json.load(open(p))["strategies"])
+            with open(p, encoding="utf-8") as fh:
+                out.update({k: r for k, r in json.load(fh).get("results", {}).items() if k in cat and r["rules"] == fingerprint(cat[k])})
     return out
 
 
 def backtest(names, since=dt.date(2016, 1, 1)):
-    cat = catalogue(); names = names or list(cat); unknown = [n for n in names if n not in cat]
+    import backtest as B
+    full = "--full" in sys.argv; cat = {**catalogue(), **catalogue("screens")}; unknown = [n for n in names if n not in cat]
     if unknown:
-        sys.exit(f"No strategy called {', '.join(unknown)}. There are: {', '.join(cat)}")
-    random.seed(7); data = load(names); res = {k: [] for k in SWING}
-    for b, (fr, sg, weak, _) in data.items():
-        where = {s: {d: i for i, d in enumerate(f["d"])} for s, f in fr.items()}; pool = list(fr)
-        for s, f in fr.items():
-            for k in SWING:
-                last = -1
-                for i in np.flatnonzero(sg[s][k]):
-                    d = f["d"][i]
-                    if i <= last or d < since or d not in weak or f["turnover_cr"][i] < mscan.MIN_ADTV[b]:
-                        continue
-                    t = trade(f, i, k)
-                    if not t:
-                        continue
-                    last = i + t[2]
-                    base = []  # random stocks from the same list, same day, same exits
-                    for q in random.sample(pool, min(25, len(pool))):
-                        j = where[q].get(d)
-                        if j is not None and j > 210 and fr[q]["turnover_cr"][j] >= mscan.MIN_ADTV[b]:
-                            z = trade(fr[q], j, k)
-                            base += [z[0]] if z else []
-                        if len(base) == 5: break
-                    if base:
-                        res[k].append((*t, float(np.mean(base)), d, b, weak[d]))
-    out = {"tested": str(dt.date.today()), "from": str(since), "cost_pct": COST, "strategies": {}}
-    for k, t in res.items():
-        out["strategies"][k] = {"name": SWING[k]["name"], "rules": [*SWING[k]["when"], "exit: " + SWING[k]["exit"]], "all": stats(t), "to_2021": stats([x for x in t if x[4].year <= 2021]), "since_2022": stats([x for x in t if x[4].year >= 2022]),
-                                "weak": stats([x for x in t if x[6]]), "strong": stats([x for x in t if not x[6]]), **{b: stats([x for x in t if x[5] == b]) for b in data}}
-    own = "--official" not in sys.argv
-    path = config.home("strategy_stats.json") if own else STATS
-    if own:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        old = json.load(open(path))["strategies"] if os.path.exists(path) else {}
-        out["strategies"] = {**old, **out["strategies"]}
-    json.dump(out, open(path, "w"), indent=1, ensure_ascii=False)
-    for k, r in ((k, out["strategies"][k]) for k in names):
-        print(f"\n{k}: {r['name']}")
-        for g in ("all", "to_2021", "since_2022", "strong", "weak", *data):
-            x = r[g]
-            print(f"  {g:10} {x['trades']} trades" + (f", won {x['win']}%, average {x['avg']:+.2f}% against {x['random']:+.2f}% for random (edge {x['edge']:+.2f}, t {x['edge_t']}), win/loss size {x['payoff']}, worst {x['worst']}%, {x['days']} days" if "win" in x else ", too few to judge"))
+        sys.exit(f"Nothing called {', '.join(unknown)}. There are: {', '.join(cat)}")
+    out = B.run({k: cat[k] for k in names or cat}, since, full)
+    path = STATS if "--official" in sys.argv else config.home("strategy_stats.json"); old = {}
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as fh: old = json.load(fh).get("results", {})
+    for r in out["results"].values(): r["stocks"] = "full market" if full else "today's members"
+    show = out["results"]; out["results"] = {k: v for k, v in {**old, **show}.items() if k in cat}
+    with open(path, "w", encoding="utf-8") as fh: json.dump(out, fh, indent=1, ensure_ascii=False)
+    b = out["benchmark"]; print(f"Tested on {out['stocks']}, {out['from']} to {out['tested']}. {b['name']} over the same time: {b['cagr']:+.1f}% a year, worst fall {b['fall']}%")
+    for k, r in show.items(): results(k, r)
 
 
-def verdict(k, bucket, weak, st, below):
-    """May this strategy be traded in this bucket now, and at what size? Decided by the test results and the user's settings."""
-    if not st:
-        return 0, f"watch only: not tested yet, run strategies.py backtest {k}"
-    g, b = st["weak" if below else "strong"], st.get(bucket, {})
-    if g.get("trades", 0) < 100 or g["avg"] <= 0 or g["edge"] <= 0:
-        return 0, "watch only: it did not make money in this kind of market"
+def results(k, r):
+    print(f"\n{k}: {r['name']}. {labels(k, r)}")
+    p = r.get("portfolio")
+    if p: print(f"  200 random versions of that portfolio: {p['cagr_low']:+.1f}% to {p['cagr_high']:+.1f}% a year, worst fall up to {p['fall_worst']}%, typical worst year {p['worst_year']:+.1f}%")
+    for g in ("all", "to_2021", "since_2022", "strong", "weak", *mscan.ALL_BUCKETS):
+        x = r.get(g)
+        if x: print(f"  {g:10} {x['trades']} trades" + (f", won {x['win']}%, average {x['avg']:+.2f}% against {x['market']:+.2f}% for its group on the same days (edge {x['edge']:+.2f}, t {x['edge_t']}), average win {x['payoff']}x average loss, worst {x['worst']}%, held {x['days']} days" if "win" in x else ", too few to judge"))
+
+
+def verdict(k, bucket, weak, r, below):
+    """May this strategy be traded in this size group now, and at what share of normal size? Decided by the test results and the user's settings."""
+    if not r:
+        return 0, f"not tested with these rules yet, run strategies.py backtest {k}"
+    g, b = r["weak" if below else "strong"], r.get(bucket, {})
+    if r["proof"] in ("failed", "too few trades") or r["proof"] == "weak" and not config.get("experimental"):
+        return 0, f"{'it lost money or added nothing' if r['proof'] == 'failed' else 'its edge is not proven'} in our test"
+    if g.get("trades", 0) < 50 or g["avg"] <= 0 or g["edge"] <= 0:
+        return 0, "it did not work in this kind of market"
     if weak and config.get("weak_market") == "cash":
-        return 0, "watch only: you chose cash in a weak market"
+        return 0, "you chose cash in a weak market"
     size, why = 1.0, []
-    if weak and config.get("weak_market") == "small":
-        size /= 2; why.append("weak market")
-    if st["all"]["edge_t"] < 2 or b.get("edge", 0) < .5:
-        size /= 2; why.append("its edge is unproven" if st["all"]["edge_t"] < 2 else f"its edge in {bucket.lower()}s is small")
-    return size, ("full size" if size == 1 else f"{size:g}× normal risk: " + " and ".join(why))
+    for cut, no in ((weak and config.get("weak_market") == "small", "weak market"), (r["proof"] != "good", "its edge is not fully proven"), (b.get("edge", 0) <= 0, f"no edge in {bucket.lower()}s in our test")):
+        if cut: size /= 2; why.append(no)
+    return size, ("full size" if size == 1 else f"{size:g}x normal risk: " + " and ".join(why))
 
 
 def scan():
-    data, tested = load(), saved(); want = list(SWING)
-    hits, close_ = [], []
-    for b, (fr, sg, weak, mom) in data.items():
-        last = max(f["d"][-1] for f in fr.values()); below = weak.get(last, False); br = mscan.breadth(mscan.universe())[b]
+    cat = catalogue(); tested = saved(cat); want = chosen(cat, tested); data, hits, close_ = load(), [], []
+    industry = {u["symbol"]: u.get("industry", "") for u in mscan.universe()}; avoid = [a.lower() for a in config.get("avoid_sectors")]; skipped = []
+    capital, risk_pct, cap = config.get("capital"), config.get("risk_pct"), config.get("max_position_pct"); breadth = mscan.breadth(mscan.universe())
+    if not want:
+        print("No strategy fits your settings (max_risk, min_reward, experimental). Loosen one, or list strategies by name in swing")
+    for b, (fr, weak, days) in data.items():
+        if not fr:
+            runlog.problem(f"No price data for any {b} stock", key="no-prices", kind="broken"); print(f"{b}: no price data"); continue
+        last = days[-1]; below = weak.get(last, False); br = breadth[b]
         w = mscan.regime(mscan.BUCKET_INDEX[b], br["a50"], br["a200"])["call"] == "RISK-OFF"
         print(f"{b}: index {'BELOW' if below else 'above'} its 200-day average on {last}; market is {'weak (RISK-OFF)' if w else 'not weak'}")
         for s, f in fr.items():
-            if f["d"][-1] != last or f["turnover_cr"][-1] < mscan.MIN_ADTV[b] or f["close"][-1] < 50:
+            if f["d"][-1] != last or f["turnover_cr"][-1] < mscan.MIN_ADTV[b] or f["close"][-1] < config.get("min_price"):
                 continue
-            c = f["close"]; got = [(k, n) for k in want for n in (1, 2) if sg[s][k][-n]]
+            c, R = f["close"], Rules(f); on = {k: fires(R, cat[k]) for k in want}; got = [(k, n) for k in want for n in (1, 2) if on[k][-n]]
+            if got and any(a in industry.get(s, "").lower() for a in avoid):
+                skipped.append(f"{s} ({industry[s]})"); continue
             for k, n in got:
-                i = len(c) - n; risk = plan(f, i, k); size, note = verdict(k, b, w, tested.get(k), below)
-                entry = c[i]
+                i = len(c) - n; st = cat[k]; risk = plan(f, i, st); size, note = verdict(k, b, w, tested.get(k), below); entry = c[i]
                 if c[-1] > entry * 1.03 or c[-1] < entry - risk:
                     continue
-                stop_pct = risk / entry * 100; r = config.get("risk_pct")[b] * size
-                hits.append({"symbol": s, "bucket": b, "strategy": k, "name": SWING[k]["name"], "signal_date": str(f["d"][i]), "close": round(c[-1], 2), "entry": round(entry, 2), "no_chase_above": round(entry * 1.03, 2), "stop": round(entry - risk, 2),
-                             "stop_pct": round(stop_pct, 1), "t1_2r": round(entry + 2 * risk, 2), "t2_3r": round(entry + 3 * risk, 2), "size_pct": round(min(r / stop_pct * 100, config.get("max_position_pct")[b] * (size or 1)), 1), "size_note": note,
-                             "exit_rule": SWING[k]["exit"], "max_days": SWING[k]["max_days"], "confirm": SWING[k]["confirm"], "momentum_rank": round(float(mom[s][-1]) * 100), "turnover_cr": round(f["turnover_cr"][-1], 1), "from_high_pct": round((c[-1] / f["max_high252"][-2] - 1) * 100, 1)})
-            hc, gap = f["max_close252"][-1], (f["max_close252"][-1] / c[-1] - 1) * 100
-            if not got and 0 < gap <= 4 and c[-1] > f["sma50"][-1] > f["sma200"][-1] and mom[s][-1] >= .6:
-                close_.append({"symbol": s, "bucket": b, "price": round(c[-1], 2), "trigger": round(hc, 2), "gap_pct": round(gap, 1), "volume_needed_lakh": round(1.5 * f["avg_volume20"][-1] / 1e5, 1), "momentum_rank": round(float(mom[s][-1]) * 100)})
-    one = {}  # a stock that fired on several strategies is one idea: keep the best size, list them all
-    for h in sorted(hits, key=lambda h: (h["size_note"].startswith("watch"), -h["size_pct"])):
+                stop_pct = risk / entry * 100; pct = round(min(risk_pct[b] * size / stop_pct * 100, cap[b] * size), 1); r = tested.get(k) or {}
+                hits.append({"symbol": s, "bucket": b, "industry": industry.get(s, ""), "strategy": k, "name": st["name"], "risk": r.get("risk", "?"), "reward": r.get("reward", "?"), "proof": r.get("proof", "not tested"), "signal_date": str(f["d"][i]), "close": round(c[-1], 2), "entry": round(entry, 2),
+                             "no_chase_above": round(entry * 1.03, 2), "stop": round(entry - risk, 2), "stop_pct": round(stop_pct, 1), "t1_2r": round(entry + 2 * risk, 2), "t2_3r": round(entry + 3 * risk, 2), "size_pct": pct, "shares": int(capital * pct / 100 / entry) if capital else None, "size_note": note,
+                             "exit_rule": st["exit"], "max_days": st["max_days"], "confirm": st["confirm"], "momentum_rank": round(float(np.nan_to_num(f["momentum_rank"][-1]))), "turnover_cr": round(f["turnover_cr"][-1], 1), "from_high_pct": round((c[-1] / f["high"][-253:-1].max() - 1) * 100, 1)})
+            hc = c[-252:].max(); gap = (hc / c[-1] - 1) * 100
+            if not got and 0 < gap <= 4 and c[-1] > R.series("sma50")[-1] > R.series("sma200")[-1] and f["momentum_rank"][-1] >= 60:
+                close_.append({"symbol": s, "bucket": b, "price": round(c[-1], 2), "trigger": round(hc, 2), "gap_pct": round(gap, 1), "volume_needed_lakh": round(1.5 * f["volume"][-20:].mean() / 1e5, 1), "momentum_rank": round(float(f["momentum_rank"][-1]))})
+    rank = lambda h: (h["size_pct"] == 0, PROOF.index(h["proof"]), -LEVEL.get(h["reward"], 0), -h["size_pct"])
+    one = {}  # a stock that fired on several strategies is one idea: keep the best proven one, list them all
+    for h in sorted(hits, key=rank):
         one.setdefault(h["symbol"], {**h, "all_strategies": []})["all_strategies"].append(h["strategy"])
-    hits = sorted(one.values(), key=lambda h: (h["size_note"].startswith("watch"), -len(h["all_strategies"]), -h["momentum_rank"])); close_.sort(key=lambda h: h["gap_pct"])
-    avoid = config.get("avoid_sectors")
-    json.dump({"triggers": hits, "close": close_}, open("triggers.json", "w"), indent=1)
-    print("\nHow each strategy did in our test (next-day entry, 0.4% costs). 'random' = random stocks from the same list, same days, same exits")
-    for k in want:
-        t = (tested.get(k) or {}).get("all", {})
-        if "win" not in t:
-            print(f"  {k}: {SWING[k]['name']}. Not tested yet: run strategies.py backtest {k}"); continue
-        print(f"  {k}: {SWING[k]['name']}. {t['trades']} trades, won {t['win']}%, average {t['avg']:+.1f}% a trade against {t['random']:+.1f}% for random; average win {t['payoff']}× the average loss")
+    hits = sorted(one.values(), key=lambda h: (*rank(h)[:3], -h["momentum_rank"])); close_.sort(key=lambda h: h["gap_pct"])
+    with open("triggers.json", "w", encoding="utf-8") as fh: json.dump({"triggers": hits, "close": close_}, fh, indent=1)
+    print("\nStrategies in use, and how each tested")
+    for k in want: print(f"  {k}: {cat[k]['name']}. {labels(k, tested.get(k))}")
     print(f"\nTRIGGERS, last 2 sessions: {len(hits)} stocks (triggers.json). Passing here is only step one: flags and the business check come next")
     for h in hits:
-        size = "watch only" if h["size_note"].startswith("watch") else f"{h['size_pct']}% of capital"
-        print(f"  {h['symbol']} ({h['bucket']}) | {', '.join(dict.fromkeys(h['all_strategies']))} | signal {h['signal_date']}, close {h['close']} | buy near {h['entry']}, not above {h['no_chase_above']} | stop {h['stop']} (-{h['stop_pct']}%) | 2R {h['t1_2r']} | {size} ({h['size_note']}) | leave when {h['exit_rule']} or after {h['max_days']} sessions | momentum rank {h['momentum_rank']}"
+        size = "watch only" if not h["size_pct"] else f"{h['size_pct']}% of capital" + (f", {h['shares']} share{'s' * (h['shares'] != 1)}" if capital and h["shares"] else ", too dear for one share at this size" if capital else "")
+        print(f"  {h['symbol']} ({h['bucket']}, {h['industry'] or 'industry n/a'}) | {', '.join(dict.fromkeys(h['all_strategies']))} | risk {h['risk']}, reward {h['reward']} | signal {h['signal_date']}, close {h['close']} | buy near {h['entry']}, not above {h['no_chase_above']} | stop {h['stop']} (-{h['stop_pct']}%) | 2R {h['t1_2r']} | {size} ({h['size_note']}) | leave when {h['exit_rule']} or after {h['max_days']} sessions | momentum rank {h['momentum_rank']}"
               + (f" | {h['confirm']}" if h["confirm"] else ""))
-    if avoid:
-        print(f"You asked to avoid: {', '.join(avoid)}. Check each name's industry")
+    if skipped: print(f"Left out because of avoid_sectors: {', '.join(skipped)}")
     print(f"\nCLOSE TO A BREAKOUT (needs a close above the trigger on the volume shown): {len(close_)}")
     for h in close_[:15]:
         print(f"  {h['symbol']} ({h['bucket']}) | {h['price']}, trigger {h['trigger']} ({h['gap_pct']}% away), {h['volume_needed_lakh']} lakh shares | momentum rank {h['momentum_rank']}")
 
 
-LONG = {"growth": "price above its 200-day average and stronger than most of its group", "compounder": "calm price, above or near its 200-day average", "turnaround": "fell 30% or more, now back above a 200-day average that has stopped falling",
-        "cheap": "25% or more below its high and no longer making new lows"}
+def open_calls(items):
+    cat, data = catalogue(), load()
+    for item in items:
+        try:
+            sym, k, day, stop = item.split(":"); sym = sym.upper(); day = dt.date.fromisoformat(day); stop = float(stop)
+        except ValueError:
+            sys.exit(f"Cannot read {item}. Write it as SYM:STRATEGY:YYYY-MM-DD:STOP")
+        f = next((fr[sym] for fr, _, _ in data.values() if sym in fr), None); st = cat.get(k)
+        if not f or not st:
+            print(f"{sym}: {'not in the stocks you scan, so add it to extra_stocks or check it by hand' if not f else 'no strategy called ' + k}"); runlog.problem(f"Open call {item} could not be checked", key="open-call-unchecked"); continue
+        i = next((n for n, d in enumerate(f["d"]) if d >= day), None); held = len(f["d"]) - 1 - i if i is not None else 0
+        if not held:
+            print(f"{sym} ({k}): no session after {day} yet"); continue
+        hit = next((f["d"][n] for n in range(i + 1, len(f["d"])) if f["low"][n] <= stop), None); R = Rules(f); out = R.test(st["exit"])
+        rule = next((f["d"][n] for n in range(i + st["exit_from_day"], len(f["d"])) if out[n]), None); name = re.findall(r"[a-z_]+\d*", st["exit"])
+        why = f"EXIT: traded at or below the stop on {hit}" if hit and (not rule or hit <= rule) else f"EXIT: {st['exit']} on {rule}" if rule else f"EXIT: {st['max_days']} sessions are up" if held >= st["max_days"] else "HOLD"
+        print(f"{sym} ({k}): {why} | close {f['close'][-1]:.2f} on {f['d'][-1]}, stop {stop:g}, {held} of {st['max_days']} sessions | " + ", ".join(f"{n} {R.series(n)[-1]:.1f}" for n in dict.fromkeys(name)))
 
 
 def longterm(n=6):
     import contextlib, io, mdata
-    data, pool = load(), {k: [] for k in LONG if k in config.get("long_term")}
-    for b, (fr, _, _, mom) in data.items():
-        for s, f in fr.items():
-            c, h, s50, s200, turn = f["close"], f["high"], f["sma50"], f["sma200"], f["turnover_cr"]
-            if turn[-1] < mscan.MIN_ADTV[b] or np.isnan(s200[-1]) or len(c) < 300:
-                continue
-            off = c[-1] / h[-252:].max() - 1; fell = 1 - l / h[-300:].max() if (l := f["low"][-252:].min()) else 0; vol = np.std(np.diff(np.log(c[-252:])))
-            if c[-1] > s200[-1] and mom[s][-1] >= .6: pool.get("growth", []).append((float(mom[s][-1]), s, b))
-            if c[-1] > .95 * s200[-1]: pool.get("compounder", []).append((-float(vol), s, b))
-            if fell >= .3 and c[-1] > s200[-1] and s200[-1] >= s200[-20] and (c[-120:] < s200[-120:]).mean() > .3: pool.get("turnaround", []).append((float(c[-1] / c[-64]), s, b))
-            if off <= -.25 and c[-1] > s50[-1] and l < c[-1] * .93: pool.get("cheap", []).append((-float(off), s, b))
-    out = []
-    for k, xs in pool.items():
+    cat = catalogue("screens"); tested = saved(cat); want = chosen(cat, tested, "long_term"); data, out = load(), []
+    avoid = [a.lower() for a in config.get("avoid_sectors")]; no = {u["symbol"] for u in mscan.universe() if any(a in u.get("industry", "").lower() for a in avoid)}
+    if not want:
+        print("No long-term screen fits your settings (max_risk, min_reward, experimental). Loosen one, or list screens by name in long_term")
+    for k in want:
+        st, xs = cat[k], []
+        for b, (fr, _, _) in data.items():
+            for s, f in fr.items():
+                if s not in no and f["turnover_cr"][-1] >= mscan.MIN_ADTV[b] and len(f["close"]) >= 300:
+                    R = Rules(f)
+                    if fires(R, st)[-1]: xs.append((float(np.nan_to_num(R.value(ast.parse(st["sort"], mode="eval").body)[-1], nan=-1e9)), s, b))
         xs.sort(reverse=True)
-        print(f"\n{k.upper()}: {LONG[k]}. {len(xs)} pass on price; checking the numbers of {min(n * 2, len(xs))}")
+        print(f"\n{k.upper()}: {st['name']}. {labels(k, tested.get(k))}\n  {len(xs)} pass on price; checking the numbers of {min(n * 2, len(xs))}")
         for _, s, b in xs[:n * 2]:
             if s not in mdata.METRICS:
                 with contextlib.redirect_stdout(io.StringIO()):
                     mdata.fund([s])
-            M = mdata.METRICS.get(s)
-            if M:
-                ok, t, miss = mdata.fit(M)[k]; out.append({"style": k, "symbol": s, "bucket": b, "passed": ok, "tests": t, "misses": miss})
-        for r in sorted((r for r in out if r["style"] == k), key=lambda r: -r["passed"] / r["tests"])[:n]:
+            if s in mdata.METRICS:
+                ok, t, miss = mdata.score(st, mdata.METRICS[s]); out.append({"style": k, "symbol": s, "bucket": b, "passed": ok, "tests": t, "misses": miss})
+        for r in sorted((r for r in out if r["style"] == k), key=lambda r: -r["passed"] / max(r["tests"], 1))[:n]:
             print(f"  {r['symbol']} ({r['bucket']}) passes {r['passed']} of {r['tests']}" + (f"; misses {', '.join(r['misses'])}" if r["misses"] else ""))
-    json.dump(out, open("longterm.json", "w"), indent=1)
+    with open("longterm.json", "w", encoding="utf-8") as fh: json.dump(out, fh, indent=1)
     print("\nA pass here is a reason to read the company, not to buy it. Saved in longterm.json")
 
 
 def listing():
-    t = saved()
-    for k, st in catalogue().items():
-        r = (t.get(k) or {}).get("all", {})
-        print(f"{'ON ' if k in chosen(catalogue()) else 'off'} {k}: {st['name']}. {st['why']}\n      buy when {' AND '.join(st['when'])}\n      stop {st['stop_atr']} ATR (at most {st['max_stop_pct']}%), leave when {st['exit']} or after {st['max_days']} sessions"
-              + (f"\n      tested: {r['trades']} trades, won {r['win']}%, edge over random {r['edge']:+.2f}% a trade (t {r['edge_t']})" if "win" in r else "\n      not tested yet"))
+    print(f"Your settings: max_risk {config.get('max_risk')}, min_reward {config.get('min_reward')}, experimental {config.get('experimental')}")
+    for kind, setting, head in (("strategies", "swing", "SWING STRATEGIES"), ("screens", "long_term", "LONG-TERM SCREENS (only the price rules can be tested, not the company numbers)")):
+        cat = catalogue(kind); t = saved(cat); on = chosen(cat, t, setting); print(f"\n{head}")
+        for k, st in cat.items(): print(f"  {'ON ' if k in on else 'off'} {k}: {st['name']}{' [experimental]' if st.get('experimental') else ''}. {st['why']}\n        {labels(k, t.get(k))}")
+
+
+def show(name):
+    cat = {**catalogue(), **catalogue("screens")}; st = cat.get(name) or sys.exit(f"Nothing called {name}. There are: {', '.join(cat)}")
+    print(f"{name}: {st['name']}\n{st['why']}\nEvidence: {st.get('evidence', 'none given')}\nRules:\n  " + "\n  ".join(fingerprint(st)) + "".join(f"\n  number test: {x['label']} ({x['rule']})" for x in st.get("numbers", [])))
+    r = saved(cat).get(name); results(name, r) if r else print("Not tested with these rules yet")
 
 
 def add(path):
     st = json.load(open(path, encoding="utf-8")); bad = problems(st)
     if bad:
         sys.exit("Not added:\n- " + "\n- ".join(bad))
-    name = re.sub(r"[^a-z0-9]+", "-", os.path.basename(path)[:-5].lower()).strip("-").removeprefix("my-"); dst = config.home("strategies", name + ".json")
+    name = re.sub(r"[^a-z0-9]+", "-", os.path.basename(path)[:-5].lower()).strip("-").removeprefix("my-"); dst = config.home("screens" if "price" in st else "strategies", name + ".json")
     os.makedirs(os.path.dirname(dst), exist_ok=True); json.dump(st, open(dst, "w", encoding="utf-8"), indent=1, ensure_ascii=False)
     print(f"Saved as my-{name} in {dst}. Now run: strategies.py backtest my-{name}")
 
 
 if __name__ == "__main__":
-    a = [x for x in sys.argv[1:] if x != "--official"]
+    a = [x for x in sys.argv[1:] if x not in ("--official", "--full")]
     runlog.track("strategies", a)
     if a[:1] == ["backtest"]:
         backtest(a[1:])
     elif a == ["scan"]:
         scan()
+    elif a[:1] == ["open"] and len(a) > 1:
+        open_calls(a[1:])
     elif a == ["list"]:
         listing()
+    elif a[:1] == ["show"] and len(a) == 2:
+        show(a[1])
     elif a[:1] == ["add"] and len(a) == 2:
         add(a[1])
-    elif a[:1] == ["longterm"]:
+    elif a[:1] == ["longterm"] and (len(a) == 1 or a[1].isdigit()):
         longterm(int(a[1]) if len(a) > 1 else 6)
     else:
         sys.exit(__doc__)

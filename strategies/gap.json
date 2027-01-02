@@ -9,5 +9,7 @@
  ],
  "exit": "close < sma50",
  "max_days": 40,
- "confirm": "Trade it only if a filing shows strong results or a material order that day"
+ "confirm": "Trade it only if a filing shows strong results or a material order that day",
+ "evidence": "Mixed for India. Harshita, Singh and others (2018) found a 6% gap over 64 days between the best and worst surprises; an NSE-IGIDR paper found 0.7% over about three months; Gupta and Dhusia found the opposite sign.",
+ "experimental": true
 }

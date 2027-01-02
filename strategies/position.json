@@ -1,0 +1,15 @@
+{
+ "name": "Six-month momentum",
+ "why": "Buy the top tenth on 6 and 12-month strength and hold for about six months, the way the research does it",
+ "when": [
+  "momentum_rank >= 90",
+  "close > sma200"
+ ],
+ "first_day_only": true,
+ "exit": "momentum_rank < 50",
+ "exit_from_day": 20,
+ "stop_atr": 8,
+ "max_stop_pct": 25,
+ "max_days": 126,
+ "evidence": "The same momentum research as for the momentum leader. This one is closer to how the studies traded: George and Hwang (2004) also held for six months."
+}

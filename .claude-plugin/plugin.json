@@ -1,11 +1,39 @@
 {
+  "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
   "name": "chartmunshi",
   "displayName": "ChartMunshi",
-  "version": "1.0.0",
-  "description": "Indian stock market research on a schedule: tested swing and long-term screens, filings and results, in a 30-second email with charts. Research only, never places orders.",
-  "author": {"name": "Utsav Balar", "url": "https://github.com/UtsavBalar1231"},
+  "version": "1.1.0",
+  "description": "Goes through NSE prices, filings and results for you and mails a 30-second summary with charts. Strategies are tested and labelled by risk and reward. Research only, it can't place orders.",
+  "author": {
+    "name": "Utsav Balar",
+    "url": "https://github.com/UtsavBalar1231"
+  },
   "homepage": "https://github.com/UtsavBalar1231/chartmunshi",
   "repository": "https://github.com/UtsavBalar1231/chartmunshi",
   "license": "MIT",
-  "keywords": ["stocks", "india", "nse", "swing-trading", "investing", "screener", "research"]
+  "keywords": [
+    "stocks",
+    "india",
+    "nse",
+    "swing-trading",
+    "investing",
+    "screener",
+    "research"
+  ],
+  "icon": "./.claude-plugin/icon.png",
+  "documentationUrl": "https://github.com/UtsavBalar1231/chartmunshi#readme",
+  "supportUrl": "https://github.com/UtsavBalar1231/chartmunshi/issues",
+  "privacyPolicyUrl": "https://github.com/UtsavBalar1231/chartmunshi/blob/main/PRIVACY.md",
+  "termsOfServiceUrl": "https://github.com/UtsavBalar1231/chartmunshi/blob/main/DISCLAIMER.md",
+  "network": {
+    "hosts": [
+      "mcp.nseindia.in",
+      "www.nseindia.com",
+      "nsearchives.nseindia.com",
+      "www.bseindia.com",
+      "www.screener.in",
+      "www.5paisa.com",
+      "raw.githubusercontent.com"
+    ]
+  }
 }

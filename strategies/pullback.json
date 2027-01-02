@@ -13,5 +13,6 @@
  ],
  "first_day_only": true,
  "exit": "close < sma50",
- "max_days": 30
+ "max_days": 30,
+ "evidence": "The strong-stock half rests on momentum research. No good study was found for buying the dip itself."
 }

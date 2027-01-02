@@ -7,7 +7,7 @@
   "text": "One small buy tonight",
   "tone": "good"
  },
- "why": "The market is weak, so it is half size. Made-up companies, real format.",
+ "why": "The market is weak, so it gets half the usual size.",
  "tiles": [
   {
    "label": "Midcaps",
@@ -44,7 +44,7 @@
   {
    "symbol": "DEMOLTD",
    "action": "HOLD",
-   "line": "Up 1.2R. Move the stop to ₹210.",
+   "line": "Up twice its risk. Move the stop up to ₹200.",
    "tone": "info"
   }
  ],
@@ -64,8 +64,8 @@
  ],
  "know": [
   {
-   "title": "Most trades lose, a few big ones pay",
-   "line": "In ten years of tests these strategies won about one trade in three."
+   "title": "Why it picked EXAMPLECO",
+   "line": "Momentum leader: high risk, good proof. It wins one trade in three."
   }
  ],
  "next": [
@@ -143,11 +143,11 @@
    "rows": [
     [
      "Strategy",
-     "Breakout. Leave when it closes under its 50-day average, or after 40 sessions."
+     "Momentum leader. High risk, low reward, good proof in our test. Sell when it closes under its 50-day average, or after 40 sessions."
     ],
     [
      "Chart",
-     "New high on 1.8× volume from a six-week base."
+     "Up 64% in six months and 4% below its high. Volume rose on the up days."
     ],
     [
      "Business",
@@ -157,60 +157,58 @@
      "Risks",
      "Results in 3 weeks; one customer is 30% of sales."
     ]
-   ]
+   ],
+   "chart_file": "stock_EXAMPLECO.png"
   },
   {
    "type": "table",
    "head": [
     "Strategy",
-    "Trades",
-    "Won",
-    "Average",
-    "Random"
+    "Risk",
+    "Reward",
+    "Proof",
+    "A year",
+    "Worst fall"
    ],
    "num": [
-    1,
-    2,
-    3,
-    4
+    4,
+    5
    ],
    "rows": [
     [
-     "Breakout",
-     "4,127",
-     "36%",
-     "+1.9%",
-     "+1.1%"
+     "Calm climber",
+     "low",
+     "medium",
+     "mixed",
+     "+15%",
+     "-32%"
     ],
     [
-     "Tight base",
-     "5,598",
-     "34%",
-     "+1.6%",
-     "+0.9%"
+     "Tight base breakout",
+     "medium",
+     "low",
+     "mixed",
+     "+4%",
+     "-40%"
     ],
     [
      "Momentum leader",
-     "2,999",
-     "34%",
-     "+1.9%",
-     "+0.8%"
+     "high",
+     "low",
+     "good",
+     "+10%",
+     "-57%"
     ],
     [
-     "Dip",
-     "6,051",
-     "35%",
-     "+1.1%",
-     "+0.6%"
-    ],
-    [
-     "Results gap",
-     "684",
-     "36%",
-     "+1.3%",
-     "+1.1%"
+     "Six-month momentum",
+     "high",
+     "medium",
+     "good",
+     "+15%",
+     "-55%"
     ]
-   ]
+   ],
+   "title": "Strategies in use"
   }
  ],
  "sources": [
@@ -224,7 +222,7 @@
   ]
  ],
  "machine": {
-  "LEDGER": "SYMBOL | bucket | strategy | date called | entry | stop | 2R | size % | status\nEXAMPLECO | Smallcap | breakout | 2027-01-01 | 500 | 455 | 590 | 4 | pending\nDEMOLTD | Midcap | leader | 2026-12-10 | 200 | 210 | 236 | 5 | open",
+  "LEDGER": "SYMBOL | bucket | strategy | date called | entry | stop | 2R | size % | status\nEXAMPLECO | Smallcap | leader | 2027-01-01 | 500 | 455 | 590 | 4 | pending\nDEMOLTD | Midcap | leader | 2026-12-10 | 200 | 182 | 236 | 5 | open",
   "CANDLES": "none"
  }
 }

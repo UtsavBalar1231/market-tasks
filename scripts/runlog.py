@@ -1,4 +1,4 @@
-"""Run log shared by the market tools. Every command and every problem lands in runlog.jsonl; mail.py turns it into the email's run report.
+"""Keeps a log of the commands and problems of a run in runlog.jsonl. mail.py prints it at the bottom of the email.
 
   python3 runlog.py add KIND KEY "what went wrong" --effect "..." --instead "..." --fix "..." [--seen N]
   python3 runlog.py show
@@ -29,7 +29,8 @@ def problem(what, key="", kind="degraded", **more):
 
 def track(tool, args):
     """Log this command with its duration and outcome when the process ends."""
-    signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    if hasattr(signal, "SIGPIPE"):  # not on Windows
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
     hook = sys.excepthook
 
     def crash(t, e, tb):
@@ -41,7 +42,10 @@ def track(tool, args):
 
 
 def rows():
-    return [json.loads(x) for x in open(PATH, encoding="utf-8")] if os.path.exists(PATH) else []
+    if not os.path.exists(PATH):
+        return []
+    with open(PATH, encoding="utf-8") as fh:
+        return [json.loads(x) for x in fh if x.strip()]
 
 
 if __name__ == "__main__":

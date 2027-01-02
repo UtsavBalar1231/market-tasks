@@ -4,6 +4,7 @@
   python3 charts.py sectors                    strongest and weakest sectors against Nifty (needs market.json)    -> sectors.png
   python3 charts.py flows                      FII and DII cash, last 10 sessions                                 -> flows.png
   python3 charts.py oi [SYM]                   call and put open interest by strike, nearest expiry (default NIFTY) -> oi_SYM.png
+  python3 charts.py map                        yearly return against worst fall for every strategy, from the tests       -> map.png
   python3 charts.py stock SYM [--entry X --stop X --t1 X --t2 X --zone LOW:HIGH --days 110]
                                                candles, volume, 50/200 DMA and the trade levels                   -> stock_SYM.png
 """
@@ -38,7 +39,7 @@ def save(fig, name):
 
 def dates(ax, ds, n=4):
     at = [round(i * (len(ds) - 1) / (n - 1)) for i in range(n)]
-    ax.set_xticks(at, [f"{ds[i]:%-d %b}" for i in at])
+    ax.set_xticks(at, [f"{ds[i].day} {ds[i]:%b}" for i in at])
     ax.get_xticklabels()[0].set_ha("left"); ax.get_xticklabels()[-1].set_ha("right")
 
 
@@ -54,6 +55,31 @@ def spread(vals, gap):
         out[b] = max(out[b], out[a] + gap)
     shift = (sum(out) - sum(vals)) / len(vals) if vals else 0
     return [x - shift for x in out]
+
+
+def map_(_):
+    import strategies
+    with open(strategies.STATS, encoding="utf-8") as fh:
+        bench = json.load(fh)["benchmark"]
+    cats = {**strategies.catalogue(), **strategies.catalogue("screens")}; got = strategies.saved(cats)
+    pts = [(r["portfolio"]["fall"], r["portfolio"]["cagr"], k, r["proof"]) for k, r in got.items() if r.get("portfolio")]
+    low = min((p[1] for p in pts if p[1] > -15), default=-5) - 2; out = [p for p in pts if p[1] <= -15]; pts = [p for p in pts if p[1] > -15]
+    fig, ax = canvas(5); col = {"good": UP, "mixed": BLUE, "weak": GOLD, "failed": DOWN}
+    ax.axhline(bench["cagr"], color=GRID, lw=1, zorder=0); ax.axvline(bench["fall"], color=GRID, lw=1, zorder=0); ax.plot(bench["fall"], bench["cagr"], "D", ms=8, color=INK, zorder=3)
+    ax.annotate(bench["name"], (bench["fall"], bench["cagr"]), xytext=(-8, 7), textcoords="offset points", ha="right", fontsize=9, fontweight="bold", color=INK)
+    ax.set_xlim(min(p[0] for p in pts) - 4, max(p[0] for p in pts) + 9); ax.set_ylim(low, max(p[1] for p in pts) + 3)
+    taken = [(x - .8, x + .8, y) for x, y, _, _ in pts] + [(bench["fall"] - 11, bench["fall"] + 1, bench["cagr"] + .7)]
+    for x, y, k, pr in sorted(pts, key=lambda p: -p[1]):
+        ax.plot(x, y, "o", ms=8, color=col.get(pr, MUTED), zorder=3); w = len(k) * .95
+        spots = [(x + 1.3, y, "left"), (x - 1.3, y, "right"), (x, y + .95, "center"), (x, y - .95, "center"), (x + 1, y - .8, "left"), (x - 1, y + .8, "right")]
+        box = lambda s: (s[0] - {"left": 0, "right": w, "center": w / 2}[s[2]], s[0] + {"left": w, "right": 0, "center": w / 2}[s[2]], s[1])
+        hits = lambda s: sum(box(s)[0] < b and box(s)[1] > a and abs(s[1] - c) < .75 for a, b, c in taken)
+        s = min(spots, key=hits); taken.append(box(s)); ax.text(s[0], s[1], k, ha=s[2], va="center", fontsize=8.6, color=INK)
+    ax.set_xlabel("Worst fall, %"); ax.set_ylabel("Return a year, %"); ax.grid(color=GRID, lw=.4, alpha=.5)
+    ax.legend(handles=[plt.Line2D([], [], marker="o", ls="", ms=7, color=c, label=t) for t, c in (("proof good", UP), ("mixed", BLUE), ("weak", GOLD), ("failed", DOWN))], loc="lower center", bbox_to_anchor=(.45, -.24), ncol=4, frameon=False, fontsize=8.6, handletextpad=.1, columnspacing=1)
+    fig.subplots_adjust(left=.13, right=.97, top=.97, bottom=.21)
+    if out: fig.text(.03, .012, "Off the chart: " + ", ".join(f"{k} ({y:+.0f}% a year, fell {x:.0f}%)" for x, y, k, _ in out), fontsize=8, color=MUTED)
+    save(fig, "map.png")
 
 
 def trend(_):
@@ -74,7 +100,7 @@ def trend(_):
 
 
 def sectors(_):
-    data = sorted(json.load(open("market.json"))["sectors"], key=lambda s: -s["m1"])
+    data = sorted(json.load(open("market.json", encoding="utf-8"))["sectors"], key=lambda s: -s["m1"])
     data = data if len(data) <= 10 else data[:5] + data[-5:]
     fig, ax = canvas(3.3)
     top = max(abs(s["m1"]) for s in data) * 1.0
@@ -97,7 +123,7 @@ def flows(_):
     for i, (d, f, g) in enumerate(rows):
         ax.bar(i - .2, f, width=.36, color=BLUE); ax.bar(i + .2, g, width=.36, color=GOLD)
     ax.axhline(0, color=MUTED, lw=.8)
-    ax.set_xticks(range(len(rows)), [f"{r[0]:%-d %b}" if i in (0, len(rows) // 2, len(rows) - 1) else "" for i, r in enumerate(rows)])
+    ax.set_xticks(range(len(rows)), [f"{r[0].day} {r[0]:%b}" if i in (0, len(rows) // 2, len(rows) - 1) else "" for i, r in enumerate(rows)])
     ax.yaxis.set_major_formatter(lambda v, _: f"{v:,.0f}"); ax.grid(axis="y", color=GRID, lw=.7); ax.set_axisbelow(True)
     fig.legend(handles=[Rectangle((0, 0), 1, 1, color=BLUE, label=f"Foreign (FII) {sum(r[1] for r in rows):+,.0f} cr"), Rectangle((0, 0), 1, 1, color=GOLD, label=f"Domestic (DII) {sum(r[2] for r in rows):+,.0f} cr")],
                loc="upper left", ncol=2, frameon=False, fontsize=9, handlelength=.9, handleheight=.9, bbox_to_anchor=(.02, 1))
@@ -135,7 +161,7 @@ def oi(a):
     ax.text(top * 1.36, y + .12, f"now {spot:,.0f}", ha="right", va="bottom", fontsize=9, color=INK)
     ax.text(-top * 1.36, len(ks) + .1, "Puts: support", color=INK, fontsize=9.5, fontweight="bold"); ax.text(top * 1.36, len(ks) + .1, "Calls: resistance", color=INK, fontsize=9.5, fontweight="bold", ha="right")
     ax.set_xlim(-top * 1.38, top * 1.38); ax.set_ylim(-.7, len(ks) + .8); ax.set_xticks([]); ax.set_yticks([])
-    fig.text(.5, .015, f"{sym} options, {mdata.dt.date.fromisoformat(exp):%-d %b} expiry, open interest in lakh, {d:%-d %b} close", ha="center", fontsize=8.4, color=MUTED)
+    fig.text(.5, .015, f"{sym} options, {(e := mdata.dt.date.fromisoformat(exp)).day} {e:%b} expiry, open interest in lakh, {d.day} {d:%b} close", ha="center", fontsize=8.4, color=MUTED)
     fig.subplots_adjust(left=.03, right=.97, top=.99, bottom=.06)
     save(fig, f"oi_{sym}.png")
 
@@ -178,7 +204,7 @@ def stock(a):
 
 
 if __name__ == "__main__":
-    a = sys.argv[1:]; cmds = {"trend": trend, "sectors": sectors, "flows": flows, "oi": oi, "stock": stock}
+    a = sys.argv[1:]; cmds = {"trend": trend, "map": map_, "sectors": sectors, "flows": flows, "oi": oi, "stock": stock}
     if not a or a[0] not in cmds or (a[0] == "stock" and len(a) < 2):
         sys.exit(__doc__)
     runlog.track("charts", a)

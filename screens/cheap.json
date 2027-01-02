@@ -1,0 +1,41 @@
+{
+ "name": "Cheap against its own history",
+ "why": "P/E well under its own 5-year median while the business holds up",
+ "price": [
+  "close <= 0.75 * max_high252",
+  "close > sma50",
+  "min_low252 < 0.93 * close"
+ ],
+ "sort": "0 - return252",
+ "experimental": true,
+ "numbers": [
+  {
+   "label": "P/E 25% under its 5-year median",
+   "rule": "pe_vs_own <= 0.75"
+  },
+  {
+   "label": "sales not shrinking",
+   "rule": "sales_yoy >= 0"
+  },
+  {
+   "label": "profit not falling over 20%",
+   "rule": "profit_yoy >= -20"
+  },
+  {
+   "label": "return on capital 12%+",
+   "rule": "roce >= 12",
+   "skip_lenders": true
+  },
+  {
+   "label": "cash flow backs the profit",
+   "rule": "cash >= 0.7",
+   "skip_lenders": true
+  },
+  {
+   "label": "debt under equity",
+   "rule": "debt_equity <= 1",
+   "skip_lenders": true
+  }
+ ],
+ "evidence": "Value has paid in India (Agarwalla, Jacob and Varma measured about 15% a year for cheap minus dear stocks up to 2014, before costs), but that compares stocks with each other. I found no good study of a stock against its own past P/E, and buying stocks this far below their high did badly in the test."
+}

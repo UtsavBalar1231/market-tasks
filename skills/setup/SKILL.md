@@ -1,47 +1,54 @@
 ---
 name: setup
-description: First-time setup interview for ChartMunshi: asks how the user invests and trades, writes their settings, and schedules the runs. Use to set up, configure or change preferences.
+description: Sets up ChartMunshi by asking how the user invests, how much risk they can take and what emails they want, then saves the settings and schedules the runs. Use to set up, configure or change preferences.
+license: MIT
+allowed-tools: Bash(python3 ${CLAUDE_PLUGIN_ROOT}/scripts/*)
 ---
 
 # Set up ChartMunshi
-If settings already exist (see "Find the user's settings" in `${CLAUDE_PLUGIN_ROOT}/guides/data.md`), ask what they want to change and ask only about that.
 
-Interview the user, then save their settings. Ask with the question tool if you have one, at most 4 questions at a time, with a recommended answer first. Skip anything they already told you. Plain words: many people won't know the jargon.
+If settings already exist (`guides/data.md` in `${CLAUDE_PLUGIN_ROOT}` says where to look), ask what they want to change and only ask about that.
 
-**Say this first:** "ChartMunshi is a research tool, not an adviser. It never places orders. Its calls can be wrong and you can lose money. You decide and you carry the risk." Continue only if they are fine with that.
+Use the question tool if you have one, with at most 4 questions at a time and your suggestion first. Skip what they already told you. Explain any term a beginner wouldn't know.
 
-## Round 1: what they want
-1. What are you here for? Swing trades (days to weeks), long-term investing (years), or both.
-2. Which companies? Large (steadier), mid, small (bigger moves both ways). `buckets`
-3. How long do you like to hold a trade, and how often can you look at the market?
-4. How experienced are you: new, some years, very? New users get `risk_pct` 0.5 and short explanations of terms.
+**Start with this:** "ChartMunshi does research, it isn't an adviser, and it never places orders. It can be wrong and you can lose money. The decisions are yours." Go on only if they are fine with that.
 
-## Round 2: strategies
-Show `strategies.py list` in plain words, with each one's honest test result. Most of them lose about two trades in three and make their money on the few big winners; make sure the user can live with that.
-5. Which swing styles? Breakouts, tight bases, dips in strong stocks, momentum leaders, results gaps, oversold bounces (this one lost money in our test). `swing`
-6. Which long-term styles? Growth at a fair price, steady compounders, turnarounds, cheap against own history. `long_term`
-7. Do you have a strategy of your own? If yes, use the `my-strategy` skill after this.
+## 1. Quick or detailed?
+Offer the three profiles first: careful, balanced or bold. Explain each in a sentence, using the table in the README. Someone in a hurry can pick one, give an email address and be done; go to question 9. `profile`
 
-## Round 3: risk
-8. If a trade goes wrong, how much of your trading money is it fine to lose? Suggest 1% or less. `risk_pct`
-9. In a weak market: small trades, cash, or normal? `weak_market`
-10. How many trades open at once? `max_open_calls` Anything you never want: sectors, companies with pledged shares, other reasons such as faith or ethics? `avoid_sectors`, `max_pledge_pct`
+## 2. Money and risk
+1. If a trade goes wrong, how much of the trading money may it cost? Suggest 1% or less, and 0.5% for a beginner. `risk_pct`
+2. Say they put in ₹1 lakh and it fell to ₹65,000 before it recovered. Would they stay in? Yes means medium risk is fine. If even ₹75,000 is too much, set low. Only someone who could watch it go to ₹50,000 should choose high. `max_risk`
+3. Would they also like to try risky or unproven strategies at a smaller size? `experimental`
+4. Roughly how much money is this? It's optional and only used to work out share counts. `capital`
 
-## Round 4: the emails
-11. Email through Gmail, or files on this machine? Which address? `delivery`, `email`
-12. 30-second summary, or longer? `detail` Which language? `language` Which look? `theme`: catppuccin (muted pastels, the default), evergreen (forest greens on true black, for AMOLED screens), rose-pine, nord, tokyo-night, gruvbox, midnight, or latte (light; only for people whose phone is in light mode)
-13. Which runs: pre-market (8:10), evening scan (19:40), market news (7:20), weekly review (Saturday 9:45)? Times in IST.
-14. Stocks you already own or follow? `watchlist`. Holdings are optional and stay on this machine: a CSV with symbol, quantity, average_price. `holdings_file`
+## 3. What they want
+5. Swing trades (weeks), positions (months), long-term investing (years), or a mix?
+6. Which companies? Large ones are steadier, and mid, small and micro swing more. Microcaps can be hard to sell. `buckets`
+7. Run `strategies.py list` with their answers so far and show what is on, with the risk, reward and proof of each in plain words. Show `charts.py map` if you can show images. Most swing strategies lose about two trades in three and live off a few big winners, so check that they can live with that. Let them add or remove any. `swing`, `long_term`
+8. In a weak market: smaller trades, cash, or carry on as normal? `weak_market` Is there anything they never want to own, such as a sector, companies with pledged shares, or something their faith or ethics rule out? `avoid_sectors`, `max_pledge_pct`, and `my-rules.md` for the rest. If they have a strategy of their own, use the `my-strategy` skill afterwards.
+
+## 4. The emails
+9. Gmail, or files on this machine? Which address? `delivery`, `email`
+10. The 30-second version or a longer one? Which language? `detail`, `language`
+11. Which look? catppuccin (muted pastels, the default), evergreen (forest greens on true black, good on AMOLED screens), rose-pine, nord, tokyo-night, gruvbox, midnight, or latte (light, for phones in light mode). `theme`
+12. Which runs: pre-market 8:10, evening scan 19:40, market news 7:20, weekly review Saturday 9:45? All IST.
+13. Any stocks they own or follow? `watchlist`. Holdings are optional and stay on this machine, as a CSV with symbol, quantity and average_price. `holdings_file`
 
 ## Save
-Write the answers to a file, run `python3 scripts/config.py check FILE`, then save it as `~/.chartmunshi/config.json`. Put anything that has no setting in `~/.chartmunshi/my-rules.md`, in their words. Read the settings back in two or three sentences.
+Write only what they chose, so the profile fills in the rest. Check it with `config.py check FILE`, then save it as `~/.chartmunshi/config.json`. Anything without a setting goes into `~/.chartmunshi/my-rules.md` in their own words. Read it back to them in two or three sentences.
 
-Cloud chats and scheduled runs start on a blank machine. So if Gmail is connected, run `config.py export` and, with the user's yes, send the output as plain text from them to themselves with the subject `[ChartMunshi] My settings`. Later runs find it there. Send a new one whenever a setting, rule or strategy changes. Leave holdings out of it.
+Cloud chats and scheduled runs start on an empty machine. If Gmail is connected, offer to mail the settings from them to themselves: run `config.py export` and send the output as plain text with the subject `[ChartMunshi] My settings`. Later runs look for it. If they gave their capital, mention that it's in there. Send a new one whenever something changes. Holdings are never included.
+
+## Connections
+Check these while the user is still here.
+- **NSE servers.** In the Claude app, they have to be added once from the plugin's Connectors tab. They are free and need no login. Claude Code loads them by itself. Without them the scripts still work but have less to check against.
+- **Gmail**, if they want emails. Scheduled runs must be allowed to send without asking.
 
 ## Schedule
-Create one task per chosen run, with the prompt "Use the chartmunshi NAME skill and follow it fully. Nobody is watching this run." Times are IST.
-- **Claude app, or Claude Code's cloud tasks:** best for most people, because they run with the computer off. The plugin must be added to the Claude account (not only installed in a terminal). Add the settings block to the prompt if they did not want the settings email.
-- **Claude desktop tasks:** run on this computer, which must be on.
-- **Any other agent:** a cron line, for example `10 8 * * 1-5 TZ=Asia/Kolkata claude -p "/chartmunshi:premarket"`.
+Create one task per run they picked, with the prompt "Use the chartmunshi NAME skill and follow it to the end. Nobody is watching this run." Times are IST.
+- **Claude app, or cloud tasks in Claude Code:** the best choice for most people, since they run with the computer off. The plugin has to be on their Claude account, so installing it only in a terminal isn't enough. If they didn't want the settings email, put the settings block into the prompt.
+- **Desktop tasks:** these run on this computer, so it has to be on.
+- **Other agents:** a cron line, such as `10 8 * * 1-5 TZ=Asia/Kolkata claude -p "/chartmunshi:premarket"`.
 
-Gmail delivery needs the Gmail connector, and the run must be allowed to send. Check both now, while the user is here. The NSE connectors come with the plugin and need no sign-in. Then offer one evening scan as a test.
+Offer to run one evening scan now as a test.

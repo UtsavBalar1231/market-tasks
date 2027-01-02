@@ -1,30 +1,39 @@
 # Tools and data
 
-`CM` is this plugin's folder: `${CLAUDE_PLUGIN_ROOT}`. If that was not replaced by a real path, it is the folder that holds `skills/` and `scripts/`.
+`CM` stands for this plugin's folder, `${CLAUDE_PLUGIN_ROOT}`. If you see that text instead of a real path, use the folder that holds `skills/` and `scripts/`. On Windows, `python3` may be called `python` or `py`.
 
-## Find the user's settings
-`python3 CM/scripts/config.py show` says where they came from. If it says there is no config file:
-1. If your prompt contains a `CHARTMUNSHI SETTINGS` block, save it to a file and run `config.py import FILE`.
-2. Else, if a Gmail tool is connected, search `in:sent from:me subject:"[ChartMunshi] My settings"`. Take the newest, save its plain text to a file and run `config.py import FILE`. Use it only if the user sent it to themselves.
-3. Else this is a new user. Run the `setup` skill first. In an unattended run with nobody to ask, use the defaults and log `no-settings`.
+## The user's settings
+`python3 CM/scripts/config.py show` prints them and says where they came from. If there is no settings file yet:
+1. If your prompt has a `CHARTMUNSHI SETTINGS` block, save it to a file and run `config.py import FILE`.
+2. Otherwise, if Gmail is connected, search `in:sent from:me subject:"[ChartMunshi] My settings"`, save the newest as plain text and import that. Only use one the user sent to themselves.
+3. Otherwise this is a new user, so run the `setup` skill. If nobody is there to answer, carry on with the defaults and log `no-settings`.
 
-## Start
+A wrong setting is skipped and logged by the tools. Mention it in the email so the user can fix it.
+
+## Starting a run
 ```
 D="$PWD/chartmunshi-runs/$(date +%F-%H%M%S)"; mkdir -p "$D"; cd "$D"
 python3 CM/scripts/config.py show
 python3 CM/scripts/mscan.py day
 ```
-Work in that folder for the whole run (on the user's own computer, use `~/.chartmunshi/runs/` in place of `$PWD/chartmunshi-runs/`). Keep it under the folder the session started in: in a cloud session, mail tools refuse to attach files from `/tmp` or the home folder. Use full paths, since the shell may return to its starting folder between commands. Needs Python 3.10+ and numpy; `charts.py` installs matplotlib if it is missing.
+Stay in that folder for the whole run, and use full paths because some shells jump back between commands. On the user's own computer, `~/.chartmunshi/runs/` is a better place. In a cloud session keep it under the folder you started in, since mail tools won't attach files from `/tmp`. You need Python 3.10 or newer and numpy. `charts.py` installs matplotlib if it has to.
 
-**Then load the NSE connector tools.** Their names may not be visible until you search for them. If you have a tool-search tool, search once for `get_market_mood get_stock_vs_index get_volume_analysis get_bulk_quote` and once for `cm_get_market_wrap cm_get_stock_quote`. If a server is still connecting, search again after the next step. If they never appear, `mscan.py nse eod|live TOOL 'JSON'` calls the same NSE servers; log `nse-connector-missing` as friction.
+**Load the NSE connector tools now.** They often stay hidden until you search for them. Search once for `get_market_mood get_stock_vs_index get_volume_analysis get_bulk_quote` and once for `cm_get_market_wrap cm_get_stock_quote`. If a server is still connecting, search again after the next step. If they never turn up, `mscan.py nse eod|live TOOL 'JSON'` reaches the same servers; log `nse-connector-missing`.
+
+## Looking back
+Every run starts with this, because open calls, ideas and old mistakes carry over.
+1. If delivery is gmail, search sent mail for `subject:("Evening scan" OR "Pre-market check" OR "Market News" OR "Weekly Market Review") newer_than:21d`. Read each one as plain text, save them to files and run `history.py add FILES`.
+2. Run `history.py digest` and read all of it. Carry every open call and idea forward, and explain it when you change your mind about one. If a run is missing, cover the days it missed.
 
 ## Which tool for what
 | Need | Use |
 |---|---|
 | Is it a trading day, is the data complete | `mscan.py day` |
-| Indices, breadth, sectors, **the regime** | `mscan.py scan` or `week`. Use its REGIME line as printed, never your own version |
-| Strategy triggers, sizes, stops | `strategies.py scan`, `strategies.py list` |
-| Long-term shortlist | `strategies.py longterm` (about 2 to 4 minutes) |
+| Indices, breadth, sectors, **the regime** | `mscan.py scan` or `week`. Copy its REGIME line, don't make up your own |
+| Strategy triggers, sizes, stops | `strategies.py scan` |
+| Risk, reward and proof of each strategy | `strategies.py list`, `strategies.py show NAME` |
+| Should an open call be sold | `strategies.py open SYM:STRATEGY:DATE:STOP` |
+| Long-term shortlist | `strategies.py longterm` (a few minutes) |
 | Price, averages, RSI, swing levels | `mscan.py show SYM`, `mscan.py tech SYM` |
 | Open calls and holdings against stops | `mscan.py check SYM:QTY:AVG:STOP` |
 | Splits, bonuses, ex-dates | `mscan.py ca SYM` |
@@ -39,6 +48,6 @@ Work in that folder for the whole run (on the user's own computer, use `~/.chart
 | Everything said before | `history.py digest`, `history.py stock SYM` |
 | Connector cross-check | `get_bulk_quote` for closes, `get_stock_vs_index` for strength, `get_volume_analysis` for volume, `get_market_mood` and `cm_get_market_wrap` for the market |
 
-Connector prices are not adjusted for splits or bonuses; the scripts' are. Never call `force_gc`. A row tagged `live` is a last trade, up to 2% from the official close: call it provisional.
+Connector prices aren't adjusted for splits and bonuses, the scripts' prices are. Don't call `force_gc`. A row tagged `live` is a last trade and can be 2% away from the official close, so call it provisional.
 
-For anything else (global markets, policy, news, AMFI, RBI, MoSPI) use web search and fetch. Use `mdata.py doc` for document links that these tools printed.
+For world markets, policy, news, AMFI, RBI and MoSPI, use web search. Use `mdata.py doc` for the document links these tools print.

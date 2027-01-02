@@ -1,0 +1,18 @@
+{
+ "name": "Back from the dead",
+ "why": "Fell by 40% or more, then climbs back over its 200-day average on volume",
+ "when": [
+  "min_low252 <= 0.6 * max_high252",
+  "close > sma200",
+  "close[1] <= sma200[1]",
+  "volume >= 1.5 * avg_volume20[1]"
+ ],
+ "first_day_only": true,
+ "exit": "close < 0.95 * sma200",
+ "exit_from_day": 10,
+ "stop_atr": 4,
+ "max_stop_pct": 20,
+ "max_days": 120,
+ "experimental": true,
+ "evidence": "My own idea, and it failed. Long-run reversal has been studied (De Bondt and Thaler, 1985), but over 3 to 5 years, and without this trigger."
+}

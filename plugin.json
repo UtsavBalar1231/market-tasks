@@ -1,0 +1,43 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "chartmunshi",
+  "version": "1.1.0",
+  "description": "Goes through NSE prices, filings and results for you and mails a 30-second summary with charts. Strategies are tested and labelled by risk and reward. Research only, it can't place orders.",
+  "author": {
+    "name": "Utsav Balar",
+    "url": "https://github.com/UtsavBalar1231"
+  },
+  "homepage": "https://github.com/UtsavBalar1231/chartmunshi",
+  "repository": "https://github.com/UtsavBalar1231/chartmunshi",
+  "license": "MIT",
+  "keywords": [
+    "stocks",
+    "india",
+    "nse",
+    "swing-trading",
+    "investing",
+    "screener",
+    "research"
+  ],
+  "extensions": {
+    "com.openai": {
+      "onboardingSkill": "./skills/setup/SKILL.md",
+      "interface": {
+        "displayName": "ChartMunshi",
+        "shortDescription": "NSE research in a 30-second email",
+        "longDescription": "Goes through NSE prices, filings and results for you and mails a 30-second summary with charts. Strategies are tested and labelled by risk and reward. Research only, it can't place orders.",
+        "developerName": "Utsav Balar",
+        "category": "Finance",
+        "websiteURL": "https://github.com/UtsavBalar1231/chartmunshi",
+        "supportURL": "https://github.com/UtsavBalar1231/chartmunshi/issues",
+        "privacyPolicyURL": "https://github.com/UtsavBalar1231/chartmunshi/blob/main/PRIVACY.md",
+        "termsOfServiceURL": "https://github.com/UtsavBalar1231/chartmunshi/blob/main/DISCLAIMER.md",
+        "defaultPrompt": [
+          "Set up ChartMunshi",
+          "Run the evening scan",
+          "Which strategies fit my risk?"
+        ]
+      }
+    }
+  }
+}

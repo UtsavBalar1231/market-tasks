@@ -1,0 +1,41 @@
+{
+ "name": "Steady compounder",
+ "why": "High return on capital year after year, little debt, calm price",
+ "price": [
+  "close > 0.95 * sma200"
+ ],
+ "sort": "0 - volatility_rank",
+ "numbers": [
+  {
+   "label": "return on capital 18%+ on average over 5 years",
+   "rule": "roce5 >= 18"
+  },
+  {
+   "label": "no year under 14%",
+   "rule": "roce5_low >= 14"
+  },
+  {
+   "label": "5-year sales growth 10%+",
+   "rule": "sales5 >= 10"
+  },
+  {
+   "label": "5-year EPS growth 12%+",
+   "rule": "eps5 >= 12"
+  },
+  {
+   "label": "P/E within 20% of its median",
+   "rule": "pe_vs_own <= 1.2"
+  },
+  {
+   "label": "cash flow backs the profit",
+   "rule": "cash >= 0.7",
+   "skip_lenders": true
+  },
+  {
+   "label": "debt under half of equity",
+   "rule": "debt_equity <= 0.5",
+   "skip_lenders": true
+  }
+ ],
+ "evidence": "Novy-Marx (2013): very profitable companies beat unprofitable ones. Asness, Frazzini and Pedersen (2019) found the same for quality as a whole. In India, NSE's Nifty200 Quality 30 index lagged the Nifty 500 from 2018 to 2026, so don't count on it here."
+}

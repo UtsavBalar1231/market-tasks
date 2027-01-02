@@ -1,17 +1,22 @@
 # Checking a company
 
-**Flags first** (`mdata.py flags`). Drop a name that is in ASM, GSM, ESM or the F&O ban, trades in the BE series, or has more promoter pledge than `max_pledge_pct`. Also drop it for an auditor resignation, a qualified audit opinion or SEBI enforcement in the last 12 months. Check every idea already in the ledger for pledge too.
+## Flags first
+Run `mdata.py flags`. Drop the stock if it is under ASM, GSM or ESM, in the F&O ban, or trading in the BE series, or if more of the promoter's shares are pledged than `max_pledge_pct`. An auditor resigning, a qualified audit opinion or SEBI enforcement in the last 12 months also rules it out. Check pledges again for everything already in the ledger.
 
-**Numbers** (`mdata.py fund`)
-- Growth: are sales and profit speeding up or slowing over the last 4 quarters against the 3-year rate? Volume-led growth with steady margins is good. Profit growing far faster than sales on record margins is fragile. Other income, tax and one-offs don't count.
-- Cash: 3-year operating cash flow under 0.7 times profit is a red flag.
-- Returns: return on capital above 15%. Lenders: return on assets, margin, bad loans and credit cost instead.
-- Balance sheet: debt against equity, interest cover, debtor days and the cash cycle. A sharp rise is a flag.
-- Ownership: promoter, FII and DII over 4 quarters; new shares issued.
-- Valuation: P/E against its own 5-year median and two peers. PEG only when EPS grew 10% a year with no loss year. If the tool notes a weak base year, use 5-year growth. Not for lenders (use P/B) or cyclicals at peak margins.
+## Numbers
+`mdata.py fund` prints these. What to look for:
 
-**Documents.** Read the latest results, presentation and call transcript themselves, not headlines: guidance raised, held or cut; whether the last guidance was met; order book; what drove margins; working capital; capacity; the awkward analyst questions; anything new on related parties, auditors or litigation. Quote figures exactly, with the document's date. A news write-up is second-hand: say so.
+- **Growth.** Compare the last four quarters with the 3-year rate. Growth from volume at steady margins is the good kind. Profit racing ahead of sales on record margins usually doesn't last. Leave out other income, tax effects and one-offs.
+- **Cash.** Three-year operating cash flow under 0.7 times profit is a red flag.
+- **Returns.** Return on capital above 15%. For lenders, use return on assets, margin, bad loans and credit cost.
+- **Balance sheet.** Debt against equity, interest cover, debtor days, cash cycle. Watch for anything that jumped.
+- **Ownership.** Promoters, FIIs and DIIs over four quarters, and any new shares.
+- **Valuation.** P/E against its own 5-year median and two peers. Use PEG only if earnings per share grew 10% a year with no loss year, and use 5-year growth if the tool says the base year was weak. Use P/B for lenders. Don't trust a low P/E on a cyclical at peak margins.
 
-**News.** No filing means "unconfirmed". Check it is new. Check its stage: LoI or firm order, MoU or contract, approval or award. Size an order against yearly revenue.
+## Documents
+Read the latest results, presentation and call transcript yourself. You want to know whether guidance went up or down, whether they met the last one, how the order book looks, what moved margins, and which analyst questions management dodged. Note anything new about related parties, auditors or court cases. Copy figures exactly and give the document's date. If you only have a news report about the document, say that.
 
-Verdict per stock: supports, neutral or against, with the reason.
+## News
+Without a filing, call it unconfirmed. Make sure it's actually new. Check how far along it is: a letter of intent is not an order, and an MoU is not a contract. Compare an order with yearly revenue before getting excited.
+
+Finish each stock with one of: supports, neutral, against. Say why.

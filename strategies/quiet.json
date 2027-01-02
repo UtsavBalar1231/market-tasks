@@ -1,0 +1,16 @@
+{
+ "name": "Calm climber",
+ "why": "A stock that moves less than most of its group and is still rising",
+ "when": [
+  "volatility_rank <= 20",
+  "momentum_rank >= 50",
+  "close > sma200"
+ ],
+ "first_day_only": true,
+ "exit": "close < 0.97 * sma200",
+ "exit_from_day": 20,
+ "stop_atr": 8,
+ "max_stop_pct": 20,
+ "max_days": 250,
+ "evidence": "NSE's own Nifty Low Volatility 50 index returned about the same as the Nifty 500 from 2016 to 2026 (11.5% against 12.1% a year, without dividends) with a smaller worst fall (29% against 38%)."
+}

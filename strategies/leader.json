@@ -10,5 +10,6 @@
  ],
  "first_day_only": true,
  "exit": "close < sma50",
- "max_days": 40
+ "max_days": 40,
+ "evidence": "Agarwalla, Jacob and Varma (IIM Ahmedabad, 2017): Indian winners minus losers made 17.3% a year from 1994 to 2017 before costs, but fell more than 20% ten times. That is a long-short portfolio, which a small investor can't copy exactly."
 }

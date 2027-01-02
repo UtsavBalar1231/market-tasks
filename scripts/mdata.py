@@ -1,5 +1,5 @@
-"""Everything the market tasks need besides prices (mscan.py does those): flows, options, surveillance, pledges, filings,
-fundamentals, documents, board meetings, IPOs. Public pages only, no login, no connector.
+"""Everything except prices: money flows, options, surveillance lists, pledges, filings, company accounts, documents, board meetings, IPOs.
+All from public pages, without a login.
 
   python3 mdata.py flows [N]                 FII/DII cash, last N sessions (default 5) with totals
   python3 mdata.py fno [NIFTY | SYM ...]     PCR, big OI strikes, futures build-up, who holds index futures, F&O ban list
@@ -87,8 +87,8 @@ def text(x):
 
 
 def universe():
-    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "universe.csv"), encoding="utf-8") as fh:
-        return {r["symbol"]: r["bucket"] for r in csv.DictReader(fh) if r["bucket"] in config.get("buckets")}
+    import mscan
+    return {r["symbol"]: r["bucket"] for r in mscan.universe()}
 
 
 def day(x, *fmts):
@@ -104,7 +104,7 @@ def holidays():
     return {day(r["tradingDate"], "%d-%b-%Y").date() for r in (api("holiday-master", type="trading") or {}).get("CM", [])}
 
 
-# ---- flows ----
+# flows
 def flow_rows():
     """{date: (fii_net, dii_net, source)} for every session the sources list."""
     rows = {}
@@ -135,7 +135,7 @@ def flows(a):
         print(f"NOTE newest figure is for {keep[0]:%d %b}; today's usually appears in the evening")
 
 
-# ---- futures and options ----
+# futures and options
 def ban():
     t = get(ARC + "/content/fo/fo_secban.csv") or ""
     return (re.search(r"Trade Date (\S+?):", t) or [0, "n/a"])[1], re.findall(r"^\d+,(\S+)", t, re.M)
@@ -183,7 +183,7 @@ def fno(names):
                 print(f"  {r[0]} index futures {pd:%d %b}: {num(r[1]):,.0f} long, {num(r[2]):,.0f} short ({num(r[1]) / (num(r[1]) + num(r[2])) * 100:.0f}% long)")
 
 
-# ---- surveillance, pledge, insiders ----
+# surveillance, pledge, insiders
 def flags(names):
     d, body = latest(lambda d: f"/content/cm/REG1_IND{d:%d%m%y}.csv")
     reg = {r["Symbol"]: r for r in csv.DictReader(io.StringIO(body or ""))}
@@ -221,7 +221,7 @@ def flags(names):
         print("SAST disclosures, last 90 days: " + ("n/a" if j is None else "none for these names"))
 
 
-# ---- filings ----
+# filings
 DULL = re.compile(r"registrar|share transfer agent|\bESG\b|opening of (?:a )?new branch|newspaper|book closure", re.I)
 NOISE = re.compile(r"newspaper|trading window|certificate under|structural digital|esop|loss of share|duplicate share|investor complaint|book closure|iepf", re.I)
 KEY = re.compile(r"order|contract|result|outcome of board|acquisition|merger|demerger|scheme|credit rating|resignation|auditor|capacity|production|pledge|default|litigation|action\(s\)|preferential|qip|buyback|bonus|split|"
@@ -275,7 +275,7 @@ def filings(a):
         print(f"NOTE {len(out) - len(shown)} older filings not shown; use a later --since or name the stocks")
 
 
-# ---- Screener fundamentals ----
+# Screener fundamentals
 def table(page, sec):
     """Section table as (column labels, {row label: [values as text]})."""
     i = page.find(f'<section id="{sec}"')
@@ -321,31 +321,43 @@ def peers(page, me):
 
 
 METRICS = {}
+NUMBERS = {"sales3": "3-year sales growth, % a year", "sales5": "same over 5 years", "eps3": "3-year growth in earnings per share, % a year", "eps5": "same over 5 years", "sales_yoy": "sales growth on last year, mean of the last 2 quarters, %", "profit_yoy": "same for net profit",
+           "profit_yoy_low": "the weaker of those 2 quarters", "margin_change": "operating margin of the last 2 quarters minus the same quarters a year ago, points", "roce": "latest return on capital, % (return on equity for lenders)", "roce5": "5-year mean", "roce5_low": "lowest of the 5 years",
+           "roce_recovery": "latest minus the lowest year", "cash": "3-year operating cash flow divided by net profit", "debt_equity": "debt divided by equity", "debt_change": "growth in debt over the last year, %", "pe": "P/E", "pe_vs_own": "P/E divided by its own 5-year median", "peg": "P/E divided by the lower of 3 and 5-year growth in earnings per share", "market_cap": "₹ crore"}
 
 
-def fit(M):
-    """How many of each long-term style's tests a stock passes: {style: (passed, tests, [missed])}. A missing number counts as a miss."""
+def numbers(M):
+    """The figures a long-term screen can test, from what fund() collected. None = not known."""
     def mean(xs):
         xs = [x for x in xs if x is not None]
         return sum(xs) / len(xs) if xs else None
-    ge = lambda x, v: x is not None and x >= v
-    le = lambda x, v: x is not None and x <= v
-    roce, growth, opm = [x for x in M["roce"] if x is not None], min((x for x in (M["eps3"], M["eps5"]) if x is not None), default=None), M["opm"]
-    pegx = M["pe"] / growth if M["pe"] and growth and growth > 0 else None
-    margin_up = mean(opm[-2:]) - mean(opm[-6:-4]) if len(opm) >= 6 and mean(opm[-2:]) is not None and mean(opm[-6:-4]) is not None else None
-    tests = {
-        "growth": [("3-year sales growth 15%+", ge(M["sales3"], 15)), ("3-year EPS growth 15%+", ge(M["eps3"], 15)), ("latest sales growth 12%+", ge(mean(M["sales_yoy"]), 12)), ("PEG 1.5 or less", le(pegx, 1.5))],
-        "compounder": [("return on capital 18%+ for 5 years", len(roce) >= 5 and mean(roce[-5:]) >= 18 and min(roce[-5:]) >= 14), ("5-year sales growth 10%+", ge(M["sales5"], 10)), ("5-year EPS growth 12%+", ge(M["eps5"], 12)), ("P/E within 20% of its median", bool(M["pe"] and M["pe5"]) and M["pe"] <= 1.2 * M["pe5"])],
-        "turnaround": [("profit up 25%+ in both last quarters", all(ge(x, 25) for x in M["pat_yoy"])), ("margin up 2 points on last year", ge(margin_up, 2)), ("sales growing", ge(mean(M["sales_yoy"]), 5)), ("came from a weak patch", not ge(M["eps3"], 15) or bool(roce) and roce[-1] >= min(roce) + 5), ("debt not rising", le(M["debt_up"], .1))],
-        "cheap": [("P/E 25% under its 5-year median", bool(M["pe"] and M["pe5"]) and M["pe"] <= .75 * M["pe5"]), ("sales not shrinking", ge(mean(M["sales_yoy"]), 0)), ("profit not falling over 20%", ge(mean(M["pat_yoy"]), -20))]}
-    if not M["lender"]:
-        cash = ("cash flow backs the profit", ge(M["cash"], .7)); debt = ("debt under equity", le(M["de"], 1))
-        tests["growth"] += [("return on capital 15%+", bool(roce) and roce[-1] >= 15), cash, debt]; tests["compounder"] += [cash, ("debt under half of equity", le(M["de"], .5))]
-        tests["cheap"] += [("return on capital 12%+", bool(roce) and roce[-1] >= 12), cash, debt]
-    return {k: (sum(ok for _, ok in t), len(t), [n for n, ok in t if not ok]) for k, t in tests.items() if k in config.get("long_term")}
+    roce = [x for x in M["roce"] if x is not None]; growth = min((x for x in (M["eps3"], M["eps5"]) if x is not None), default=None); opm = M["opm"]; now, old = (mean(opm[-2:]), mean(opm[-6:-4])) if len(opm) >= 6 else (None, None)
+    both = None not in M["pat_yoy"]
+    return {"sales3": M["sales3"], "sales5": M["sales5"], "eps3": M["eps3"], "eps5": M["eps5"], "sales_yoy": mean(M["sales_yoy"]), "profit_yoy": mean(M["pat_yoy"]), "profit_yoy_low": min(M["pat_yoy"]) if both else None,
+            "margin_change": now - old if now is not None and old is not None else None, "roce": roce[-1] if roce else None, "roce5": mean(roce[-5:]) if len(roce) >= 5 else None, "roce5_low": min(roce[-5:]) if len(roce) >= 5 else None, "roce_recovery": roce[-1] - min(roce) if roce else None,
+            "cash": M["cash"], "debt_equity": M["de"], "debt_change": M["debt_up"] * 100 if M["debt_up"] is not None else None, "pe": M["pe"], "pe_vs_own": M["pe"] / M["pe5"] if M["pe"] and M["pe5"] else None, "peg": M["pe"] / growth if M["pe"] and growth and growth > 0 else None, "market_cap": M.get("mcap")}
+
+
+def number_test(rule, have):
+    """One comparison such as "peg <= 1.5", with "or" between alternatives. An unknown figure fails."""
+    def one(r):
+        m = re.fullmatch(r"\s*([a-z_0-9]+)\s*(>=|<=|>|<)\s*(-?\d+(?:\.\d+)?)\s*", r)
+        if not m or m[1] not in NUMBERS:
+            raise ValueError(f"cannot read '{r.strip()}'. Write it as NAME >= NUMBER, with one of: {', '.join(NUMBERS)}")
+        x, v = have[m[1]], float(m[3])
+        return x is not None and {">=": x >= v, "<=": x <= v, ">": x > v, "<": x < v}[m[2]]
+    return any([one(r) for r in rule.split(" or ")])
+
+
+def score(screen, M):
+    """(passed, tests, [missed]) of a screen's number tests for one company. Cash flow and debt tests are left out for lenders."""
+    have = numbers(M); t = [(x["label"], number_test(x["rule"], have)) for x in screen.get("numbers", []) if not (M["lender"] and x.get("skip_lenders"))]
+    return sum(ok for _, ok in t), len(t), [n for n, ok in t if not ok]
 
 
 def fund(names):
+    import strategies
+    cat = strategies.catalogue("screens"); screens = {k: cat[k] for k in strategies.chosen(cat, strategies.saved(cat), "long_term")}
     for sym in names:
         sym = sym.upper(); kind, page, cols = "consolidated", None, []
         for path, k in ((f"/company/{urllib.parse.quote(sym)}/consolidated/", "consolidated"), (f"/company/{urllib.parse.quote(sym)}/", "standalone")):
@@ -422,8 +434,8 @@ def fund(names):
         M = METRICS[sym] = {"lender": lender, "sales3": cagr(S, 3), "sales5": cagr(S, 5), "eps3": cagr(E, 3), "eps5": cagr(E, 5), "sales_yoy": [yy(sales, 1), yy(sales, 0)], "pat_yoy": [yy(pat, 1), yy(pat, 0)], "opm": opm,
                             "roce": [num(x) for x in r.get("ROCE %", r.get("ROE %", []))], "cash": sum(x or 0 for x in ocf[-3:]) / n3 if len(ocf) >= 3 and n3 > 0 else None,
                             "de": debt[-1] / ((eq[-1] or 0) + (res[-1] or 0)) if eq and res and debt and debt[-1] is not None and (eq[-1] or 0) + (res[-1] or 0) > 0 else None,
-                            "debt_up": debt[-1] / debt[-2] - 1 if len(debt) > 1 and debt[-1] is not None and debt[-2] else None, "pe": pe_now, "pe5": pe[5][0] if 5 in pe else None}
-        for st, (ok, n_, miss) in fit(M).items():
+                            "debt_up": debt[-1] / debt[-2] - 1 if len(debt) > 1 and debt[-1] is not None and debt[-2] else None, "pe": pe_now, "pe5": pe[5][0] if 5 in pe else None, "mcap": num(re.sub(r"[^\d.]", "", top.get("Market Cap", "")))}
+        for st, (ok, n_, miss) in ((k, score(x, M)) for k, x in screens.items()):
             print(f"  Long-term fit, {st}: {ok} of {n_}" + (f"; misses {', '.join(miss)}" if miss else "; passes all"))
         peers(page, sym)
         i = page.find('id="documents"'); docs = page[i:page.find("</section>", i)]
@@ -437,7 +449,7 @@ def fund(names):
                 print(f"  {lab}: {text(b)} {u}")
 
 
-# ---- documents ----
+# documents
 def doc(a):
     url, words = a[0].split("#")[0].replace(" ", "%20"), [w.lower() for w in a[1:]]
     body = get(url, raw=True)
@@ -473,7 +485,7 @@ def doc(a):
                 print(f"[p{n}] {re.sub(chr(32) + '+', ' ', para).strip()[:700]}\n")
 
 
-# ---- calendar and IPOs ----
+# calendar and IPOs
 def calendar(a):
     days = int(a.pop(0)) if a and a[0].isdigit() else 10
     names, uni = {x.upper() for x in a}, universe()

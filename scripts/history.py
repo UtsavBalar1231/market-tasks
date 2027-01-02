@@ -1,4 +1,4 @@
-"""The memory. Every run starts by reading back what earlier runs sent, so nothing is forgotten, repeated or contradicted by accident.
+"""Reads back what earlier runs sent, so a new run knows the open calls, the ideas and what went wrong before.
 
   python3 history.py add FILE ...     put past emails in the archive: plain text, or the JSON a mail tool returned (one message, or several)
   python3 history.py digest [DAYS]    read the archive (default 21 days): open calls, ideas, every stock's last verdicts, problems that keep coming back, missed runs
@@ -152,7 +152,7 @@ def digest(days=21):
             missed += [(str(d), k) for k in due if k in used and (str(d), k) not in have]; d += dt.timedelta(days=1)
     out["missed"] = missed; print("\nRUNS WITH NO EMAIL, last 10 days: " + (", ".join(f"{d} {NAMES[k]}" for d, k in missed) or "none"))
     if missed: runlog.problem(f"{len(missed)} earlier runs left no email: " + ", ".join(f"{d} {NAMES[k]}" for d, k in missed), key="runs-missing", kind="broken", effect="Calls and news from those days were never reviewed", fix="Check those runs in the scheduled-task history")
-    json.dump(out, open("history.json", "w"), indent=1, ensure_ascii=False)
+    json.dump(out, open("history.json", "w", encoding="utf-8"), indent=1, ensure_ascii=False)
 
 
 if __name__ == "__main__":
