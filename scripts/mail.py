@@ -1,6 +1,11 @@
 """Builds the email and the PDF from one content file.
 
   python3 mail.py build content.json     -> in out/: email.html, email.txt, the full report PDF, preview.html (to look at), send.json (what to pass to the send tool)
+  python3 mail.py status|approve|send-ready RUN_ID
+  python3 mail.py delivered RUN_ID MESSAGE_ID  -> only after provider confirmation
+  python3 mail.py failed RUN_ID REASON
+  python3 mail.py retry RUN_ID --verified-unsent
+  python3 mail.py export RUN_ID NEW_DIRECTORY
   python3 mail.py example                -> a filled-in example content.json (evening scan, made-up companies) to copy the shape from
 
 The email takes 30 seconds to read: one answer, what to do, two or three charts, next dates, and how the run went. The attached PDF holds
@@ -18,7 +23,8 @@ content.json
   near        up to 4 of {"symbol", "price", "trigger", "note"}  watchlist names closest to a buy; drawn as distance bars; note at most 7 words
   know        up to 3 of {"title", "line", "url"}                title at most 9 words, line at most 18
   next        up to 4 of {"date", "text"}                        text at most 8 words
-  steps       every numbered step of the prompt, in order: {"name", "status", "note"}; status ok, partial, failed or skipped; any status but ok needs a note
+  lesson, observations, refs, positions  see guides/email.md for required evidence and ledger rules
+  steps       every numbered step of the prompt, in order: {"id", "name", "status", "note"}; status ok, partial, failed or skipped; any status but ok needs a note
   report      blocks for the PDF, as long as they need to be:
                 {"type": "section", "title"}    {"type": "text", "text"}    {"type": "bullets", "items": [..]}    {"type": "chart", "file", "title"}
                 {"type": "market"}              index, breadth, regime and sector tables from market.json
@@ -31,9 +37,10 @@ content.json
 Tones: good, bad, warn, info, flat. Text may use **bold** and [label](https://...). Everything else is escaped.
 Problems come from runlog.py: add each one there before building. Tool failures are added by themselves.
 """
-import datetime as dt, hashlib, html, json, os, re, shutil, subprocess, sys
+import base64, datetime as dt, html, json, os, re, shutil, subprocess, sys
+from pathlib import Path
 
-import config, history, runlog
+import config, delivery, evidence, history, runlog
 from theme import CARD, INFO, INK, LINE, LINK, MUTED, PAGE, SOFT, TONE
 
 NAMES = {"A": "Pre-market", "B": "Evening scan", "C": "Market news", "D": "Weekly review"}
@@ -94,7 +101,7 @@ class Images:
         if self.inline:
             self.files.append(path); src = f"cid:att{len(self.files) - 1}"
         else:
-            src = "file://" + os.path.abspath(path)
+            src = "data:image/png;base64," + base64.b64encode(Path(path).read_bytes()).decode("ascii")
         return f'<img src="{src}" alt="{html.escape(plain(alt))}" width="100%" style="display:block;width:100%;height:auto;border-radius:12px">'
 
 
@@ -172,6 +179,9 @@ def email_html(c, img, probs):
     if c.get("know"):
         ks = c["know"]
         out += card(head("Worth knowing") + "".join(f'<div style="margin:0 0 {0 if i == len(ks) - 1 else 14}px"><div style="font-size:15px;font-weight:700;color:{INK};line-height:1.35">{esc(k["title"])}</div><div style="font-size:15px;line-height:1.45;color:{SOFT}">{esc(k["line"])}{f""" <a href="{html.escape(k["url"])}" style="color:{LINK}">Source</a>""" if k.get("url") else ""}</div></div>' for i, k in enumerate(ks)))
+    if c.get("lesson"):
+        lesson = c["lesson"]
+        out += card(head("What would change this?", lesson["follow_up"]) + esc(lesson["test"]))
     if c.get("next"):
         out += card(head("Next up") + table("".join(f'<tr><td width="78" style="width:78px;padding:5px 0;vertical-align:top;font-size:14px;font-weight:700;color:{LINK};white-space:nowrap">{esc(n["date"])}</td><td style="padding:5px 0;font-size:15px;color:{SOFT}">{esc(n["text"])}</td></tr>' for n in c["next"])))
     ok = sum(s["status"] == "ok" for s in c["steps"])
@@ -203,7 +213,7 @@ def sg(v):
 def market_block():
     if not os.path.exists("market.json"):
         ERR.append("market.json is missing: run mscan.py scan or week first"); return ""
-    m = json.load(open("market.json", encoding="utf-8"))
+    m = json.loads(Path("market.json").read_text(encoding="utf-8"))
     out = card(head("Indices", "% change; distance from the moving averages") + cells(["Index", "Close", "Day", "Week", "Month", "vs 200 DMA"], [[f'**{i["name"]}**', f'{i["close"]:,.2f}', sg(i["d1"]), sg(i["w1"]), sg(i["m1"]), sg(i["vs200"])] for i in m["indices"]], (1, 2, 3, 4, 5)))
     for b, r in m["regime"].items():
         t = {"RISK-ON": "good", "RISK-OFF": "bad"}.get(r["call"], "warn")
@@ -231,7 +241,7 @@ def block(b, img):
     if k == "stock":
         view = lambda v: {"supports": "good", "against": "bad"}.get(v, "warn")
         lv = b.get("levels") or {}
-        t = ([{"label": n, "value": str(lv[q]), "tone": w} for q, n, w in (("entry", "Buy above", "info"), ("stop", "Stop", "bad"), ("t1", "Target 1", "good"), ("t2", "Target 2", "good"), ("size", "Size, % of capital", "flat")) if lv.get(q)])
+        t = ([{"label": n, "value": str(lv[q]), "tone": w} for q, n, w in (("entry", "Reference / fill", "info"), ("stop", "Stop", "bad"), ("t1", "2R stop review", "good"), ("t2", "Target 2", "good"), ("size", "Size, % of capital", "flat")) if lv.get(q)])
         return card(f'{chip(b["action"], tone(b))} <span style="font-size:18px;font-weight:800;color:{INK}">&nbsp;{esc(b["symbol"])}</span><div style="font-size:13px;color:{MUTED};margin:5px 0 10px">{esc(b.get("name", ""))} · {esc(b.get("bucket", ""))} · ₹{esc(b["close"])}</div>'
                     + (img.tag(b["chart_file"], b["symbol"] + " price chart") + '<div style="height:10px"></div>' if b.get("chart_file") else "") + (tiles(t) if t else "")
                     + "".join(chip(f"{n}: {b[q]}", view(b[q])) + "&nbsp; " for q, n in (("chart_view", "Chart"), ("business_view", "Business")) if b.get(q))
@@ -256,6 +266,16 @@ def report_html(c, probs):
     img = Images(False); d = dt.date.fromisoformat(c["date"])
     out = f'<div style="font-size:12px;color:{MUTED};margin:4px">{NAMES[c["task"]]} · {d:%a} {d.day} {d:%b %Y} · {esc(c["time"])} IST · full report</div><div style="font-size:26px;font-weight:800;line-height:1.2;color:{INK};margin:4px 4px 6px">{esc(c["verdict"]["text"])}</div><div style="font-size:15px;line-height:1.5;color:{SOFT};margin:0 4px 16px">{esc(c["why"])}</div>'
     out += "".join(block(b, img) for b in c.get("report", []))
+    if c.get("lesson"):
+        lesson = c["lesson"]
+        out += card(head("Test the idea", lesson["follow_up"]) + cells(
+            ["Question", "Evidence and uncertainty"],
+            [["Previous expectation", lesson["prior"]], ["Observation", c["know"][0]["line"]],
+             ["Alternative", lesson["alternative"]], ["Invalidation", lesson["invalidation"]],
+             ["Next check", lesson["test"]]]))
+        out += card(head("Evidence") + cells(["ID", "Observation", "Source"], [
+            [key, f"{f['instrument']} · {f['metric']} · {f['value']} {f['unit']} · {f['period']}",
+             f"[{f['kind']}, {f['page']}]({f['url']})"] for key, f in c["observations"].items()]))
     out += fault_log(c, probs)
     if c.get("sources"):
         out += f'<div style="font-size:21px;font-weight:800;color:{INK};margin:22px 4px 12px">Sources</div>' + card("".join(f'<div style="font-size:12px;line-height:1.4;margin:0 0 7px"><a href="{html.escape(u)}" style="color:{LINK}">{esc(l)}</a></div>' for l, u in c["sources"]))
@@ -274,7 +294,7 @@ def report_text(c):
         elif k == "stock":
             out.append(f"{b['symbol']} ({b.get('bucket', '')}) {b['action']} at ₹{b['close']}. " + " ".join(f"{q} {v};" for q, v in (b.get("levels") or {}).items()) + " " + " ".join(f"{a}: {plain(x)}" for a, x in b.get("rows", [])))
         elif k == "market" and os.path.exists("market.json"):
-            m = json.load(open("market.json", encoding="utf-8"))
+            m = json.loads(Path("market.json").read_text(encoding="utf-8"))
             out += [f"{i['name']} {i['close']:,.2f} ({i['date']}): day {i['d1']}%, week {i['w1']}%, month {i['m1']}%" for i in m["indices"]] + [f"{q}: {r['call']}, {r['why']}" for q, r in m["regime"].items()]
     return out
 
@@ -284,6 +304,8 @@ def email_text(c, probs):
     if c.get("tiles"): o += ["", "AT A GLANCE"] + [f"{t['label']}: {t['value']} {t.get('note', '')}".strip() for t in c["tiles"]]
     if c.get("near"): o += ["", "CLOSEST TO A BUY"] + [f"{n['symbol']}: {n['price']} now, trigger {n['trigger']}. {n.get('note', '')}" for n in c["near"]]
     if c.get("know"): o += ["", "WORTH KNOWING"] + [f"{k['title']}: {plain(k['line'])} {k.get('url', '')}".strip() for k in c["know"]]
+    if c.get("lesson"):
+        o += [f"Follow up {c['lesson']['follow_up']}: {c['lesson']['test']}"]
     if c.get("next"): o += ["", "NEXT UP"] + [f"{n['date']}: {n['text']}" for n in c["next"]]
     o += ["", "FULL REPORT"] + report_text(c)
     o += ["", "STEPS"] + [f"{i}. {s['name']}: {s['status']}{'. ' + s['note'] if s.get('note') else ''}" for i, s in enumerate(c["steps"], 1)]
@@ -304,6 +326,15 @@ def check(c, probs):
         return
     if c["task"] not in NAMES:
         ERR.append("task must be A, B, C or D"); return
+    if os.path.exists("history.json"):
+        try:
+            with open("history.json", encoding="utf-8") as fh:
+                digest = json.load(fh)
+            if not c.get("fixture"):
+                history.check_digest(digest, c["date"])
+            evidence.validate(c, digest)
+        except (ValueError, TypeError, KeyError, AttributeError, OSError, ArithmeticError) as exc:
+            ERR.append(f"evidence check failed: {exc}")
     def cap(x, n, what):
         if words(x) > n: ERR.append(f"{what} is {words(x)} words, the limit is {n}: {short(x, 70)}")
     def few(key, n):
@@ -313,7 +344,8 @@ def check(c, probs):
     for t in c.get("tiles", []):
         if len(str(t["value"])) > 12: ERR.append(f"tile value too long: {t['value']}")
         cap(t.get("note", ""), 4, f"tile note ({t['label']})")
-    for m in c.get("moves", []): cap(m["line"], 12, f"move {m['symbol']}")
+    if c.get("lesson"): cap(c["lesson"].get("test", ""), 18, "lesson test")
+    for m in c.get("moves", []): cap(m.get("line", ""), 12, f"move {m['symbol']}")
     for x in c.get("charts", []): cap(x["title"], 9, "chart title")
     for n in c.get("near", []): cap(n.get("note", ""), 7, f"near {n['symbol']}")
     for k in c.get("know", []): cap(k["title"], 9, "know title"); cap(k["line"], 18, "know line")
@@ -321,6 +353,7 @@ def check(c, probs):
     if not c.get("charts"): ERR.append("an email needs at least one chart")
     if not c.get("report"): ERR.append("report is empty: the full analysis belongs there")
     total = sum(words(x) for x in [c["verdict"]["text"], c["why"]] + [m["line"] for m in c.get("moves", [])] + [x["title"] for x in c.get("charts", [])] + [n.get("note", "") for n in c.get("near", [])] + [k["title"] + " " + k["line"] for k in c.get("know", [])] + [n["text"] for n in c.get("next", [])])
+    total += words((c.get("lesson") or {}).get("test", ""))
     if total > BUDGET[c["task"]]: ERR.append(f"the email is {total} words, the limit is {BUDGET[c['task']]}")
     if len(c["steps"]) != STEPS[c["task"]]: ERR.append(f"steps has {len(c['steps'])} entries; task {c['task']} has {STEPS[c['task']]}: report every one")
     if not os.path.exists("history.json"): ERR.append("the look back was not done: run history.py digest first (step 1)")
@@ -342,7 +375,7 @@ def check(c, probs):
 
 
 def pdf(src, dst):
-    chrome = next((p for p in (shutil.which(x) for x in ("google-chrome", "chromium", "chromium-browser", "chrome")) if p), None)
+    chrome = next((p for p in (shutil.which(x) for x in ("google-chrome", "google-chrome-beta", "chromium", "chromium-browser", "chrome")) if p), None)
     if chrome:
         try:
             subprocess.run([chrome, "--headless", "--no-sandbox", "--disable-gpu", "--no-pdf-header-footer", f"--print-to-pdf={os.path.abspath(dst)}", "file://" + os.path.abspath(src)], capture_output=True, timeout=90)
@@ -352,47 +385,59 @@ def pdf(src, dst):
 
 
 def build(path):
+    ERR.clear()
     try:
-        c = json.load(open(path, encoding="utf-8"))
+        c = json.loads(Path(path).read_text(encoding="utf-8"))
     except ValueError as e:
         sys.exit(f"NOT BUILT. {path} is not valid JSON: {e}")
     os.makedirs("out", exist_ok=True)
-    for f in os.listdir("out"):
-        os.remove(os.path.join("out", f))
     probs = problem_rows(); check(c, probs)
     if ERR:
         sys.exit("NOT BUILT. Fix these:\n- " + "\n- ".join(ERR))
     img = Images(True)
     name = f"{c['date']} {NAMES[c['task']]} full report"
-    open("out/report.html", "w", encoding="utf-8").write(report_html(c, probs))
+    Path("out/report.html").write_text(report_html(c, probs), encoding="utf-8")
     rep = f"out/{name}.pdf"
+    Path(rep).unlink(missing_ok=True)
     if not ERR and not pdf("out/report.html", rep):
         runlog.problem("The PDF could not be made (no Chrome here), so the report is attached as an HTML file", key="report-pdf-failed")
-        probs = problem_rows(); rep = f"out/{name}.html"; open(rep, "w", encoding="utf-8").write(report_html(c, probs))
+        probs = problem_rows(); rep = f"out/{name}.html"; Path(rep).write_text(report_html(c, probs), encoding="utf-8")
     h = email_html(c, img, probs)
     if re.search(r"background\s*:", h): ERR.append("background: is stripped when the mail is sent; use background-color")
     if len(h.encode()) > 90_000: ERR.append(f"the email HTML is {len(h.encode()) // 1000} KB; Gmail cuts off mail near 100 KB")
     if ERR:
         sys.exit("NOT BUILT. Fix these:\n- " + "\n- ".join(dict.fromkeys(ERR)))
-    open("out/email.html", "w", encoding="utf-8").write(h)
-    open("out/email.txt", "w", encoding="utf-8").write(email_text(c, probs))
-    ref = lambda p: f"sha256:{hashlib.sha256(open(p, 'rb').read()).hexdigest()}:{os.path.abspath(p)}"
+    Path("out/email.html").write_text(h, encoding="utf-8")
+    Path("out/email.txt").write_text(email_text(c, probs), encoding="utf-8")
+    ref = lambda p: f"sha256:{delivery.checksum(p)}:{os.path.abspath(p)}"
     att = [{"filename": os.path.basename(f), "mimeType": "image/png", "inline": True, "content": ref(f)} for f in img.files]
     att.append({"filename": os.path.basename(rep), "mimeType": "application/pdf" if rep.endswith("pdf") else "text/html", "content": ref(rep)})
-    json.dump({"to": [config.get("email")], "subject": c["subject"], "htmlBody": ref("out/email.html"), "body": ref("out/email.txt"), "attachments": att}, open("out/send.json", "w", encoding="utf-8"), indent=1, ensure_ascii=False)
-    history.keep(open("out/email.txt", encoding="utf-8").read(), c["subject"], c["date"])
+    message = {"to": [config.get("email")], "subject": c["subject"], "htmlBody": ref("out/email.html"),
+               "body": ref("out/email.txt"), "attachments": att}
+    Path("out/send.json").write_text(json.dumps(message, indent=1, ensure_ascii=False), encoding="utf-8")
     view = h
-    for n, f in enumerate(img.files): view = view.replace(f"cid:att{n}", "file://" + os.path.abspath(f))
-    open("out/preview.html", "w", encoding="utf-8").write('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><body style="margin:0;background:' + PAGE + '">' + view)
+    for n, f in enumerate(img.files):
+        view = view.replace(f"cid:att{n}", "data:image/png;base64," + base64.b64encode(Path(f).read_bytes()).decode("ascii"))
+    Path("out/preview.html").write_text('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><body style="margin:0;background:' + PAGE + '">' + view, encoding="utf-8")
+    run = delivery.generate(c, ["out/send.json", "out/email.txt", "out/email.html", "out/preview.html", rep, *img.files])
+    Path("out/run-id.txt").write_text(run, encoding="utf-8")
+    print(f"Run {run} generated. Follow guides/delivery.md before sending or exporting.")
     print(f"BUILT. Email {len(h) // 1000} KB, {len(img.files)} charts, report {os.path.getsize(rep) // 1000} KB, {len(probs)} problems logged")
-    print(open("out/send.json", encoding="utf-8").read())
+    print(Path("out/send.json").read_text(encoding="utf-8"))
+    return run
 
 
 if __name__ == "__main__":
     a = sys.argv[1:]
     if len(a) == 2 and a[0] == "build":
         build(a[1])
+    elif (len(a) == 2 and a[0] in ("approve", "send-ready", "status")) or (
+            len(a) == 3 and a[0] in ("failed", "delivered", "retry", "export")):
+        try:
+            print(json.dumps(delivery.transition(a[1], a[0], *a[2:]), ensure_ascii=False))
+        except (OSError, ValueError) as exc:
+            sys.exit(str(exc))
     elif a[:1] == ["example"]:
-        print(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "guides", "examples", "B.json"), encoding="utf-8").read())
+        print((Path(__file__).resolve().parents[1] / "guides/examples/B.json").read_text(encoding="utf-8"))
     else:
         sys.exit(__doc__)

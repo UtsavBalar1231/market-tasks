@@ -25,6 +25,30 @@ The companies and prices in these pictures are invented.
 
 The email takes about half a minute to read, and the long version is attached as a PDF. At the bottom you will find everything that went wrong in that run, like a site that didn't answer or a number that couldn't be confirmed. Every run reads the earlier emails first, so it knows what it told you last week.
 
+## Local research preview
+
+This branch keeps the published labels for reference. New swing calls stay
+watch-only pending review of the revised trading rules and evidence.
+Building an email creates a preview. Only a confirmed delivery or verified
+file export enters the [history](guides/delivery.md).
+
+From the repository root on Linux, try the invented example offline.
+
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install numpy matplotlib
+python -m unittest discover tests
+root="$PWD"
+preview=$(mktemp -d)
+(cd "$preview" && python "$root/scripts/example.py")
+echo "$preview/out/preview.html"
+```
+
+Chrome or Chromium enables PDF output. Otherwise the report is HTML.
+Install PyTorch for the [long-history research tests](research/README.md).
+See the [email schema](guides/email.md) before building your own report.
+
 ## Install
 
 **Claude app.** On the web or desktop, open Plugins, choose to add a marketplace and enter `UtsavBalar1231/chartmunshi`. Add ChartMunshi and turn on "Sync automatically" if you want updates. Then open the plugin's Connectors tab and connect the two NSE servers (they are free and need no login), and connect Gmail if you want emails. Start a chat and say "set up ChartMunshi". You need a paid Claude plan for custom plugins. Scheduled runs work with your computer switched off.
@@ -63,7 +87,7 @@ Some do, a little. I tested all of them on every NSE stock in the price archive 
 
 <img src="docs/risk-reward.png" width="420" alt="Yearly return against worst fall for every strategy">
 
-Two ideas came out ahead: buying the strongest stocks and holding them for about six months, and buying calm stocks that were slowly rising. Most of the short swing setups, including the breakouts everybody loves, were hard to tell apart from luck. Buying sharp dips lost money after costs. The Nifty 500 itself made 12% a year over that stretch, so a plain index fund beat two thirds of this list with no effort at all.
+Two ideas came out ahead: buying the strongest stocks and holding them for about six months, and buying calm stocks that were slowly rising. Most of the short swing setups, including the breakouts everybody loves, were hard to tell apart from luck. Buying sharp dips lost money after costs. The Nifty 500 price index gained about 12% a year in that simulation. The comparison excludes dividends, fund expenses and tracking differences.
 
 [All the numbers, the research behind each strategy, and what is wrong with my test](strategies/README.md).
 

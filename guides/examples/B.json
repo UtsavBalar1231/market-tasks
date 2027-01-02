@@ -2,114 +2,112 @@
  "task": "B",
  "date": "2027-01-01",
  "time": "19:40",
- "subject": "[Stock Picks] Evening scan, 01 Jan 2027: one small buy",
+ "subject": "[Example] Evening scan, 01 Jan 2027: one simulated buy",
  "verdict": {
   "text": "One small buy tonight",
   "tone": "good"
  },
- "why": "The market is weak, so it gets half the usual size.",
+ "why": "Most shares remain below trend, so the sample allocation is small.",
  "tiles": [
   {
    "label": "Midcaps",
    "value": "Risk-off",
    "note": "37% above 200-day",
-   "tone": "bad"
+   "tone": "bad",
+   "refs": [
+    "Midcaps",
+    "window"
+   ]
   },
   {
    "label": "Smallcaps",
    "value": "Risk-off",
    "note": "37% above 200-day",
-   "tone": "bad"
-  },
-  {
-   "label": "Foreign money",
-   "value": "+6,469 cr",
-   "note": "bought this week",
-   "tone": "good"
-  },
-  {
-   "label": "Fear index",
-   "value": "13.3",
-   "note": "calm",
-   "tone": "flat"
+   "tone": "bad",
+   "refs": [
+    "Smallcaps",
+    "window"
+   ]
   }
  ],
  "moves": [
   {
    "symbol": "EXAMPLECO",
    "action": "BUY",
-   "line": "Near ₹500, not above ₹515. Stop ₹455. Use 4% of capital.",
+   "line": "Near ₹500, ceiling ₹515. Stop ₹455. Allocate 4%.",
    "tone": "good"
   },
   {
    "symbol": "DEMOLTD",
    "action": "HOLD",
-   "line": "Up twice its risk. Move the stop up to ₹200.",
+   "line": "Current stop ₹200.",
    "tone": "info"
   }
  ],
  "charts": [
   {
    "file": "trend.png",
-   "title": "Midcaps slipped just under their 200-day average"
-  }
- ],
- "near": [
-  {
-   "symbol": "SAMPLEIND",
-   "price": 98.0,
-   "trigger": 100.0,
-   "note": "On 5 lakh shares."
+   "title": "Midcaps slipped just under their 200-day average",
+   "refs": [
+    "window",
+    "Midcaps"
+   ]
   }
  ],
  "know": [
   {
-   "title": "Why it picked EXAMPLECO",
-   "line": "Momentum leader: high risk, good proof. It wins one trade in three."
-  }
- ],
- "next": [
-  {
-   "date": "Tue 5 Jan",
-   "text": "Nifty weekly expiry"
+   "title": "Why can a rising index hide weakness?",
+   "line": "Larger stocks can lift the index while only 37% of midcaps trade above trend.",
+   "refs": [
+    "Midcaps"
+   ]
   }
  ],
  "steps": [
   {
    "name": "Look back",
-   "status": "ok"
+   "status": "ok",
+   "id": 1
   },
   {
    "name": "Market and regime",
-   "status": "ok"
+   "status": "ok",
+   "id": 2
   },
   {
    "name": "Run every strategy",
-   "status": "ok"
+   "status": "ok",
+   "id": 3
   },
   {
    "name": "Shortlist",
-   "status": "ok"
+   "status": "ok",
+   "id": 4
   },
   {
    "name": "Charts",
-   "status": "ok"
+   "status": "ok",
+   "id": 5
   },
   {
    "name": "Business",
-   "status": "ok"
+   "status": "ok",
+   "id": 6
   },
   {
    "name": "Open calls",
-   "status": "ok"
+   "status": "ok",
+   "id": 7
   },
   {
    "name": "New calls and watchlist",
-   "status": "ok"
+   "status": "ok",
+   "id": 8
   },
   {
    "name": "Cross-check and send",
-   "status": "ok"
+   "status": "ok",
+   "id": 9
   }
  ],
  "report": [
@@ -118,7 +116,12 @@
    "title": "Market"
   },
   {
-   "type": "market"
+   "type": "text",
+   "text": "The index can rise while a minority participates. Compare contributors before inferring concentration.",
+   "refs": [
+    "Midcaps",
+    "Smallcaps"
+   ]
   },
   {
    "type": "section",
@@ -133,96 +136,254 @@
    "tone": "good",
    "close": "500.00",
    "levels": {
-    "entry": "500",
-    "stop": "455",
-    "t1": "590",
-    "size": "4"
+    "entry": 500,
+    "stop": 455,
+    "t1": 590,
+    "size": 4
    },
    "chart_view": "supports",
    "business_view": "supports",
    "rows": [
     [
      "Strategy",
-     "Momentum leader. High risk, low reward, good proof in our test. Sell when it closes under its 50-day average, or after 40 sessions."
+     "A quiet climb can fail when volatility rises."
     ],
     [
      "Chart",
-     "Up 64% in six months and 4% below its high. Volume rose on the up days."
+     "The price is above its average."
     ],
     [
      "Business",
-     "Sales up 22%, profit up 30%, no pledge. P/E 28 against a 5-year median of 33."
+     "Sales rose in the latest filing."
     ],
     [
      "Risks",
-     "Results in 3 weeks; one customer is 30% of sales."
+     "A single customer accounts for much of revenue."
     ]
    ],
-   "chart_file": "stock_EXAMPLECO.png"
-  },
-  {
-   "type": "table",
-   "head": [
-    "Strategy",
-    "Risk",
-    "Reward",
-    "Proof",
-    "A year",
-    "Worst fall"
-   ],
-   "num": [
-    4,
-    5
-   ],
-   "rows": [
-    [
-     "Calm climber",
-     "low",
-     "medium",
-     "mixed",
-     "+15%",
-     "-32%"
-    ],
-    [
-     "Tight base breakout",
-     "medium",
-     "low",
-     "mixed",
-     "+4%",
-     "-40%"
-    ],
-    [
-     "Momentum leader",
-     "high",
-     "low",
-     "good",
-     "+10%",
-     "-57%"
-    ],
-    [
-     "Six-month momentum",
-     "high",
-     "medium",
-     "good",
-     "+15%",
-     "-55%"
-    ]
-   ],
-   "title": "Strategies in use"
+   "chart_file": "stock_EXAMPLECO.png",
+   "refs": [
+    "entry",
+    "filing"
+   ]
   }
  ],
  "sources": [
   [
-   "NSE daily files, 1 Jan",
-   "https://www.nseindia.com/all-reports"
-  ],
-  [
-   "5paisa FII/DII",
-   "https://www.5paisa.com/share-market-today/fii-dii-data"
+   "Illustrative data only",
+   "https://example.org/synthetic"
   ]
  ],
  "machine": {
-  "LEDGER": "SYMBOL | bucket | strategy | date called | entry | stop | 2R | size % | status\nEXAMPLECO | Smallcap | leader | 2027-01-01 | 500 | 455 | 590 | 4 | pending\nDEMOLTD | Midcap | leader | 2026-12-10 | 200 | 182 | 236 | 5 | open",
+  "LEDGER": "SYMBOL | bucket | strategy | date called | entry | stop | 2R | size % | status | initial stop | sector\nEXAMPLECO | Smallcap | quiet | 2027-01-01 | 500 | 455 | 590 | 4 | pending | 455 | Textiles\nDEMOLTD | Midcap | quiet | 2026-12-10 | 200 | 200 | 236 | 5 | open | 182 | Software",
   "CANDLES": "none"
+ },
+ "fixture": true,
+ "lesson": {
+  "id": "breadth",
+  "instrument": "Midcaps",
+  "prior": "An index rise might signal broad participation.",
+  "alternative": "The heaviest stocks could explain the rise.",
+  "invalidation": "Most members recover together.",
+  "follow_up": "2027-01-04",
+  "test": "Check if more members regain their average as the index rises.",
+  "refs": [
+   "Midcaps"
+  ]
+ },
+ "refs": [
+  "Midcaps",
+  "Smallcaps"
+ ],
+ "positions": [
+  {
+   "symbol": "EXAMPLECO",
+   "bucket": "Smallcap",
+   "strategy": "quiet",
+   "sector": "Textiles",
+   "called": "2027-01-01",
+   "entry": 500,
+   "stop": 455,
+   "initial_stop": 455,
+   "size_pct": 4,
+   "status": "pending",
+   "action": "BUY",
+   "refs": [
+    "entry",
+    "stop",
+    "size",
+    "filing"
+   ],
+   "checks": {
+    "flags_clear": true,
+    "filings_checked": true,
+    "calendar_clear": true,
+    "surveillance_clear": true,
+    "current_prices": true,
+    "history_complete": true,
+    "fresh_trigger": true,
+    "strategy_eligible": true
+   }
+  },
+  {
+   "symbol": "DEMOLTD",
+   "bucket": "Midcap",
+   "strategy": "quiet",
+   "sector": "Software",
+   "called": "2026-12-10",
+   "entry": 200,
+   "stop": 200,
+   "initial_stop": 182,
+   "size_pct": 5,
+   "status": "open",
+   "action": "HOLD",
+   "refs": [
+    "fill",
+    "initial",
+    "weight"
+   ]
+  }
+ ],
+ "observations": {
+  "Midcaps": {
+   "instrument": "Midcaps",
+   "metric": "above average",
+   "value": 37,
+   "unit": "%",
+   "kind": "scan",
+   "url": "https://example.org/synthetic",
+   "page": "sample",
+   "period": "2027-01-01",
+   "published": "2027-01-01T16:00:00+05:30",
+   "retrieved": "2027-01-01T18:35:00+05:30",
+   "basis": "market",
+   "revision": "1"
+  },
+  "Smallcaps": {
+   "instrument": "Smallcaps",
+   "metric": "above average",
+   "value": 37,
+   "unit": "%",
+   "kind": "scan",
+   "url": "https://example.org/synthetic",
+   "page": "sample",
+   "period": "2027-01-01",
+   "published": "2027-01-01T16:00:00+05:30",
+   "retrieved": "2027-01-01T18:35:00+05:30",
+   "basis": "market",
+   "revision": "1"
+  },
+  "window": {
+   "instrument": "Market",
+   "metric": "moving average",
+   "value": 200,
+   "unit": "days",
+   "kind": "scan",
+   "url": "https://example.org/synthetic",
+   "page": "sample",
+   "period": "2027-01-01",
+   "published": "2027-01-01T16:00:00+05:30",
+   "retrieved": "2027-01-01T18:35:00+05:30",
+   "basis": "market",
+   "revision": "1"
+  },
+  "entry": {
+   "instrument": "EXAMPLECO",
+   "metric": "close",
+   "value": 500,
+   "unit": "INR",
+   "kind": "scan",
+   "url": "https://example.org/synthetic",
+   "page": "sample",
+   "period": "2027-01-01",
+   "published": "2027-01-01T16:00:00+05:30",
+   "retrieved": "2027-01-01T18:35:00+05:30",
+   "basis": "market",
+   "revision": "1"
+  },
+  "stop": {
+   "instrument": "EXAMPLECO",
+   "metric": "stop",
+   "value": 455,
+   "unit": "INR",
+   "kind": "scan",
+   "url": "https://example.org/synthetic",
+   "page": "sample",
+   "period": "2027-01-01",
+   "published": "2027-01-01T16:00:00+05:30",
+   "retrieved": "2027-01-01T18:35:00+05:30",
+   "basis": "market",
+   "revision": "1"
+  },
+  "size": {
+   "instrument": "EXAMPLECO",
+   "metric": "size",
+   "value": 4,
+   "unit": "%",
+   "kind": "scan",
+   "url": "https://example.org/synthetic",
+   "page": "sample",
+   "period": "2027-01-01",
+   "published": "2027-01-01T16:00:00+05:30",
+   "retrieved": "2027-01-01T18:35:00+05:30",
+   "basis": "market",
+   "revision": "1"
+  },
+  "filing": {
+   "instrument": "EXAMPLECO",
+   "metric": "Sales",
+   "value": "increased",
+   "unit": "direction",
+   "kind": "filing",
+   "url": "https://example.org/synthetic",
+   "page": "sample",
+   "period": "2027-01-01",
+   "published": "2027-01-01T16:00:00+05:30",
+   "retrieved": "2027-01-01T18:35:00+05:30",
+   "basis": "consolidated",
+   "revision": "1"
+  },
+  "fill": {
+   "instrument": "DEMOLTD",
+   "metric": "entry",
+   "value": 200,
+   "unit": "INR",
+   "kind": "scan",
+   "url": "https://example.org/synthetic",
+   "page": "sample",
+   "period": "2027-01-01",
+   "published": "2027-01-01T16:00:00+05:30",
+   "retrieved": "2027-01-01T18:35:00+05:30",
+   "basis": "market",
+   "revision": "1"
+  },
+  "initial": {
+   "instrument": "DEMOLTD",
+   "metric": "initial stop",
+   "value": 182,
+   "unit": "INR",
+   "kind": "scan",
+   "url": "https://example.org/synthetic",
+   "page": "sample",
+   "period": "2027-01-01",
+   "published": "2027-01-01T16:00:00+05:30",
+   "retrieved": "2027-01-01T18:35:00+05:30",
+   "basis": "market",
+   "revision": "1"
+  },
+  "weight": {
+   "instrument": "DEMOLTD",
+   "metric": "allocation",
+   "value": 5,
+   "unit": "%",
+   "kind": "scan",
+   "url": "https://example.org/synthetic",
+   "page": "sample",
+   "period": "2027-01-01",
+   "published": "2027-01-01T16:00:00+05:30",
+   "retrieved": "2027-01-01T18:35:00+05:30",
+   "basis": "market",
+   "revision": "1"
+  }
  }
 }

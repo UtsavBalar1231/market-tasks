@@ -22,8 +22,23 @@ Stay in that folder for the whole run, and use full paths because some shells ju
 
 ## Looking back
 Every run starts with this, because open calls, ideas and old mistakes carry over.
-1. If delivery is gmail, search sent mail for `subject:("Evening scan" OR "Pre-market check" OR "Market News" OR "Weekly Market Review") newer_than:21d`. Read each one as plain text, save them to files and run `history.py add FILES`.
-2. Run `history.py digest` and read all of it. Carry every open call and idea forward, and explain it when you change your mind about one. If a run is missing, cover the days it missed.
+1. For Gmail search `in:sent from:me newer_than:60d` for the four report types. Save only confirmed sent reports. Run `history.py add FILES` on JSON messages with `subject`, `date`, `plaintextBody`, `task` (A–D) and preferably the provider message `id`. Plain text needs headers followed by a blank line and the body, as below. Use an ISO date in IST or a timestamp with a timezone. Localized subjects require the task field. Leave out ambiguous messages and log the gap.
+
+   ```text
+   SUBJECT: Evening scan
+   DATE: 2027-01-01T19:40:00+05:30
+   TASK: B
+
+   Plain text from the sent message
+   ```
+
+2. Run `history.py digest` and read the 60-day lookback. Carry open calls and ideas forward and explain revisions. After longer gaps, extend both the mail search and `history.py digest DAYS`. The ordered `records` array in `history.json` holds delivered structured reports, including observations and lesson revisions. Review `follow_ups_due` for overdue tests of the latest thesis per instrument and concept. Text imports recover only the plain ledger and narrative. Recheck unresolved questions manually if structured history is missing.
+
+## Preserving local history
+
+The private SQLite journal lives in `history/journal.sqlite3` beside the settings. Legacy text archives may include unsent builds. Import them only after checking delivery against Sent or an actual export. Follow [delivery.md](delivery.md) for approvals and receipts.
+
+Run `history.py snapshot NEW_FILE` to back up the journal. Keep the printed checksum separately with a trusted copy. Use `history.py restore FILE SHA256` in an empty profile before resuming. Keep older snapshots private and reconcile newer sends before retries. The journal backup excludes settings, call replay storage and run directories. Back those up separately while idle.
 
 ## Which tool for what
 | Need | Use |
